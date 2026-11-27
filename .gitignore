@@ -1,0 +1,39 @@
+# 虚拟环境
+.venv/
+venv/
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python/
+
+# 工具缓存
+.idea/
+.vscode/
+*.iml
+
+# 数据文件（词表、历史记录、数据库，默认不上传）
+data/*.json
+data/*.db
+data/*.csv
+!data/*.example.json
+
+# Streamlit：保留项目配置，忽略运行产物
+.streamlit/*
+!.streamlit/config.toml
+
+# 日志与临时文件
+*.log
+*.tmp
+log/
+.DS_Store
+Thumbs.db
+
+# 密钥（API key 只放环境变量或本地 .env）
+.env
+.env.*
+
+# 个人笔记，不进入版本库
+我自己的记录（无需理会）.txt
