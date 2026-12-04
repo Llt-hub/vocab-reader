@@ -20,9 +20,15 @@ data/*.db
 data/*.csv
 !data/*.example.json
 
-# Streamlit：保留项目配置，忽略运行产物
+# Streamlit：保留项目配置与配置模板，忽略其余运行产物与本地密钥
 .streamlit/*
 !.streamlit/config.toml
+!.streamlit/secrets.example.toml
+
+# 密钥（API key 只放本地 secrets.toml / .env，不入库）
+.streamlit/secrets.toml
+.env
+.env.*
 
 # 日志与临时文件
 *.log
@@ -30,10 +36,6 @@ data/*.csv
 log/
 .DS_Store
 Thumbs.db
-
-# 密钥（API key 只放环境变量或本地 .env）
-.env
-.env.*
 
 # 个人笔记，不进入版本库
 我自己的记录（无需理会）.txt
