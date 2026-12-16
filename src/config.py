@@ -218,7 +218,12 @@ def load_config(
             ) from None
 
     # 指定了默认 provider：地址、密钥、模型都从那一家的段落取，[llm] 里不必重复抄
-    if cfg.provider:
+    # 环境变量里若已经直接给了 address/密钥（CI、临时试一家），那它就是最外层，
+    # 不再去动 provider 段——否则「模板里 provider 指向一个空段落」会把 env 的配置顶掉。
+    explicit_transport = bool(
+        os.environ.get("VOCAB_READER_BASE_URL") or os.environ.get("VOCAB_READER_API_KEY")
+    )
+    if cfg.provider and not explicit_transport:
         # 但 [llm] 里明确写了的 model 优先：想临时换模型只改一行，不必去动 provider 段
         explicit_model = cfg.model
         providers = load_providers(path)
@@ -229,6 +234,12 @@ def load_config(
             apply_provider(cfg, providers, cfg.provider)
             if explicit_model:
                 cfg.model = explicit_model
+
+    # env 是最外层：再盖一次，保证它赢过 provider 段里的同名项
+    for env_key, field_name in ENV_MAP.items():
+        value = os.environ.get(env_key)
+        if value:
+            setattr(cfg, field_name, value.strip())
 
     return validate(cfg, require_model=require_model, require_transport=require_transport)
 
