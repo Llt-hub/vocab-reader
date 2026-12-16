@@ -252,6 +252,68 @@ def main() -> int:
     assert "reasoning_effort" not in session.calls[0]["body"]
     print("  [ok] 没配就不发该字段，交给平台默认（别家可能根本不认）")
 
+    print("10) 思考开关与覆盖率门槛：命令行能覆盖配置")
+    parsed = cli.build_parser()
+    assert parsed.parse_args(["--words", "a"]).think is None
+    assert parsed.parse_args(["--words", "a", "--think"]).think is True
+    assert parsed.parse_args(["--words", "a", "--no-think"]).think is False
+    assert parsed.parse_args(["--words", "a"]).min_coverage is None
+    assert parsed.parse_args(["--words", "a", "--min-coverage", "1.0"]).min_coverage == 1.0
+    print("  [ok] --think / --no-think / --min-coverage 都能解析，默认都不表态")
+
+    seen: dict[str, object] = {}
+
+    def spy_build(name: str, cfg):
+        seen["reasoning_effort"] = cfg.reasoning_effort
+        return FakeBackend()
+
+    saved_build, saved_resolve = cli.build_backend, cli.resolve_config
+    cli.build_backend = spy_build
+    cli.resolve_config = lambda name, provider="", model="": cfg_for_stream()
+    try:
+        cli.run("lasting,genuine,treasure,calculate", think=False,
+                records_dir=Path(__file__).resolve().parent / ".tmp_records")
+        assert seen["reasoning_effort"] == "none", seen
+        cli.run("lasting,genuine,treasure,calculate", think=True,
+                records_dir=Path(__file__).resolve().parent / ".tmp_records")
+        assert seen["reasoning_effort"] == "", seen
+        cli.run("lasting,genuine,treasure,calculate",
+                records_dir=Path(__file__).resolve().parent / ".tmp_records")
+        assert seen["reasoning_effort"] == "", seen
+    finally:
+        cli.build_backend, cli.resolve_config = saved_build, saved_resolve
+    print("  [ok] --no-think 发 none；--think 清空该字段（平台默认即开思考）；不表态沿用配置")
+
+    print("11) 覆盖率门槛：0.9 时停在 90%，1.0 时会继续补轮")
+    ten = ["lasting", "genuine", "treasure", "calculate", "naive",
+           "casual", "assured", "meaningful", "multiple", "distant"]
+    nine = " ".join(f"The report mentions {w} clearly." for w in ten[:-1])  # 故意漏掉 distant
+    # 10 个目标词里命中 9 个 = 90%
+
+    class FixedBackend(FakeBackend):
+        def chat(self, messages, *, timeout=60.0, on_delta=None):
+            if on_delta:
+                on_delta(nine)
+            return ChatResult(text=nine, backend=self.name, model="fake", finish_reason="stop")
+
+    saved_build, saved_resolve = cli.build_backend, cli.resolve_config
+    cli.build_backend = lambda name, cfg: FixedBackend()
+    cli.resolve_config = lambda name, provider="", model="": cfg_for_stream()
+    try:
+        rec_loose, _p, _n = cli.run(
+            ",".join(ten), max_attempts=3,
+            records_dir=Path(__file__).resolve().parent / ".tmp_records",
+        )
+        rec_strict, _p, _n = cli.run(
+            ",".join(ten), max_attempts=3, min_coverage=1.0,
+            records_dir=Path(__file__).resolve().parent / ".tmp_records",
+        )
+    finally:
+        cli.build_backend, cli.resolve_config = saved_build, saved_resolve
+    assert rec_loose.coverage == 0.9 and rec_loose.attempts == 1, (rec_loose.coverage, rec_loose.attempts)
+    assert rec_strict.attempts > 1, rec_strict.attempts
+    print(f"  [ok] 同为 90%：默认门槛 1 轮就收工；填 1.0 后继续补到 {rec_strict.attempts} 轮")
+
     print("\n全部通过")
     return 0
 

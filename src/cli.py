@@ -201,6 +201,8 @@ def run(
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
     provider: str = "",
     model: str = "",
+    think: bool | None = None,
+    min_coverage: float | None = None,
     on_delta=None,
     on_round=None,
 ) -> tuple[GenRecord, Path, str]:
@@ -212,8 +214,14 @@ def run(
         params = GenParams(level=level, genre=genre)
     except ValueError as exc:
         raise CliError(str(exc)) from exc
+    if min_coverage is not None:
+        params.min_coverage = min_coverage
 
     cfg = resolve_config(backend_name, provider=provider, model=model)
+    # 思考开关优先于配置：一次生成的临时选择，不写回 secrets.toml
+    # False → 发 reasoning_effort="none"；True → 不发该字段，用平台默认（DeepSeek 即开思考）
+    if think is not None:
+        cfg.reasoning_effort = "" if think else "none"
     # 用 cfg.backend 而不是命令行传进来的名字：auto 已经在这里被解析成具体后端了
     backend = build_backend(cfg.backend, cfg)
 
@@ -375,6 +383,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-highlight", action="store_true",
         help="不把目标词加粗/染色（默认只在终端里上色，重定向到文件时自动关掉）",
     )
+    think_group = p.add_mutually_exclusive_group()
+    think_group.add_argument(
+        "--think", dest="think", action="store_true", default=None,
+        help="本次强制开启思考链：覆盖率更稳，但慢 2–4 倍（DeepSeek 20 词约 10–13 秒）",
+    )
+    think_group.add_argument(
+        "--no-think", dest="think", action="store_false", default=None,
+        help="本次强制关闭思考链：快（20 词约 4 秒），单轮覆盖率略低，缺口由补轮补回",
+    )
+    p.add_argument(
+        "--min-coverage", type=float, default=None,
+        help="覆盖率低于此值就补一轮，默认 0.9。想追到每个词都出现就填 1.0（可能多花一两轮）",
+    )
     return p
 
 
@@ -433,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
             max_attempts=args.max_attempts,
             provider=args.provider,
             model=args.model,
+            think=args.think,
+            min_coverage=args.min_coverage,
             on_delta=None if args.no_stream else on_delta,
             on_round=None if args.no_stream else on_round,
         )
