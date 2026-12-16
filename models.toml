@@ -81,19 +81,22 @@ max_tokens = 4096
 note = "中档，质量与价格折中"
 
 # ── MiniMax（稀宇科技）─────────────────────────────────────
-[[model]]
-label = "MiniMax-M3.1-Flash"
-model = "MiniMax-M3.1-Flash"
-provider = "minimax"
-max_tokens = 4096
-note = "小模型档"
-
-[[model]]
-label = "MiniMax-M4"
-model = "MiniMax-M4"
-provider = "minimax"
-max_tokens = 4096
-note = "2026-12 新旗舰"
+# 2026-12-16 决定不用：官方充值最低 10 元起，对只做横评来说门槛过高。
+# 两条候选保留在这里备查（MiniMax-M4 质量确实好），想启用就取消注释。
+#
+# [[model]]
+# label = "MiniMax-M3.1-Flash"
+# model = "MiniMax-M3.1-Flash"
+# provider = "minimax"
+# max_tokens = 4096
+# note = "小模型档"
+#
+# [[model]]
+# label = "MiniMax-M4"
+# model = "MiniMax-M4"
+# provider = "minimax"
+# max_tokens = 4096
+# note = "2026-12 新旗舰"
 
 # ── 硅基流动（第三方聚合，不是模型厂商）─────────────────────
 # 它把 DeepSeek / Qwen / GLM / Kimi / MiniMax 摆在一起卖，一个 key 测多家。

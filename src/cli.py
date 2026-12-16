@@ -15,7 +15,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import candidates, checker, config, paths, prompt_builder, retry, sweep
+from . import candidates, checker, config, paths, pricing, prompt_builder, retry, sweep
 from .lexicon import normalize_token
 from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError, OpenAICompatBackend
 from .models import (
@@ -267,9 +267,10 @@ def run_sweep(
 
     def report(row: sweep.SweepRow) -> None:
         if row.ok:
+            cost = pricing.format_yuan(row.cost)
             print(
                 f"  {row.label} #{row.repeat}：首轮 {row.first_rate:.0%} → 最终 "
-                f"{row.final_rate:.0%}，{row.attempts} 轮，{row.seconds:.1f}s"
+                f"{row.final_rate:.0%}，{row.attempts} 轮，{row.seconds:.1f}s，花费 {cost}"
             )
         else:
             print(f"  {row.label} #{row.repeat}：失败 —— {row.error}")

@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import candidates, retry
+from . import candidates, pricing, retry
 from .llm import LLMBackend, LLMError, OpenAICompatBackend
 from .models import GenOutcome, GenParams, VocabPack
 
@@ -28,6 +28,10 @@ class SweepRow:
     truncated_rounds: int = 0
     missed: list[str] = field(default_factory=list)
     total_tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    # 这一次生成（含修复轮）一共花了多少钱；没配单价时为 None
+    cost: float | None = None
     error: str = ""
     # 正文也带上：否则报告里只有数字，没法判断“读起来自不自然”
     article: str = ""
@@ -45,19 +49,39 @@ class SweepRow:
             "truncated_rounds": self.truncated_rounds,
             "missed": list(self.missed),
             "total_tokens": self.total_tokens,
+            "cost": None if self.cost is None else round(self.cost, 6),
             "error": self.error,
         }
 
 
-def _tokens(outcome: GenOutcome) -> int:
-    total = 0
+def _usage(outcome: GenOutcome) -> tuple[int, int, int]:
+    """把各轮的 usage 加起来：(总, 输入, 输出)。
+
+    思考型模型的思考 token 已经算在输出里，所以这里不用另外加。
+    """
+    total = prompt = completion = 0
     for h in outcome.history:
         usage = h.get("usage") or {}
-        if isinstance(usage, dict):
-            value = usage.get("total_tokens") or 0
+        if not isinstance(usage, dict):
+            continue
+        for key, acc in (
+            ("total_tokens", "total"),
+            ("prompt_tokens", "prompt"),
+            ("completion_tokens", "completion"),
+        ):
+            value = usage.get(key)
             if isinstance(value, (int, float)):
-                total += int(value)
-    return total
+                if acc == "total":
+                    total += int(value)
+                elif acc == "prompt":
+                    prompt += int(value)
+                else:
+                    completion += int(value)
+    return total, prompt, completion
+
+
+def _tokens(outcome: GenOutcome) -> int:
+    return _usage(outcome)[0]
 
 
 def sweep(
@@ -73,6 +97,7 @@ def sweep(
 ) -> list[SweepRow]:
     """对每个候选跑 repeats 次。返回逐次的行，便于看稳定性。"""
     rows: list[SweepRow] = []
+    prices = pricing.load_prices()
     for spec in specs:
         try:
             cfg = spec.to_config(base_cfg, providers)
@@ -98,6 +123,7 @@ def sweep(
                     )
                 )
                 continue
+            total_tokens, prompt_tokens, completion_tokens = _usage(outcome)
             rows.append(
                 SweepRow(
                     label=spec.key,
@@ -110,7 +136,10 @@ def sweep(
                     seconds=time.perf_counter() - started,
                     truncated_rounds=outcome.truncated_rounds,
                     missed=list(outcome.report.miss),
-                    total_tokens=_tokens(outcome),
+                    total_tokens=total_tokens,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost=pricing.cost(prices.get(spec.model), prompt_tokens, completion_tokens),
                     article=outcome.article,
                 )
             )
@@ -126,6 +155,7 @@ def summarize(rows: list[SweepRow]) -> list[dict]:
     out: list[dict] = []
     for label, items in groups.items():
         good = [r for r in items if r.ok]
+        costs = [r.cost for r in good if r.cost is not None]
         out.append(
             {
                 "label": label,
@@ -137,6 +167,11 @@ def summarize(rows: list[SweepRow]) -> list[dict]:
                 "worst_rate": min((r.final_rate for r in good), default=0.0),
                 "attempts": sum(r.attempts for r in good) / len(good) if good else 0.0,
                 "seconds": sum(r.seconds for r in good) / len(good) if good else 0.0,
+                "prompt_tokens": sum(r.prompt_tokens for r in good) / len(good) if good else 0.0,
+                "completion_tokens": (
+                    sum(r.completion_tokens for r in good) / len(good) if good else 0.0
+                ),
+                "cost": (sum(costs) / len(costs)) if costs else None,
                 "truncated": sum(r.truncated_rounds for r in items),
                 "tokens": sum(r.total_tokens for r in items),
                 "errors": [r.error for r in items if r.error],
@@ -153,22 +188,49 @@ def render_markdown(rows: list[SweepRow], *, words: list[str], params: GenParams
         f"- 参数：level={params.level}，genre={params.genre}，min_coverage={params.min_coverage:.0%}",
         f"- 调用次数：{len(rows)}",
         "",
-        "| 模型 | 运行 | 首轮覆盖率 | 最终覆盖率 | 轮数 | 耗时(s) | 截断轮 | tokens | 缺失词 |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| 模型 | 运行 | 首轮覆盖率 | 最终覆盖率 | 轮数 | 耗时(s) | 截断轮 | 输入tokens | 输出tokens | 花费 | 缺失词 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         if not r.ok:
-            lines.append(f"| {r.label} | {r.repeat} | — | — | — | {r.seconds:.1f} | — | — | {r.error} |")
+            lines.append(
+                f"| {r.label} | {r.repeat} | — | — | — | {r.seconds:.1f} | — | — | — | — "
+                f"| {r.error} |"
+            )
             continue
         lines.append(
             f"| {r.label} | {r.repeat} | {r.first_rate:.0%} | {r.final_rate:.0%} | {r.attempts} "
-            f"| {r.seconds:.1f} | {r.truncated_rounds} | {r.total_tokens} "
+            f"| {r.seconds:.1f} | {r.truncated_rounds} | {r.prompt_tokens} "
+            f"| {r.completion_tokens} | {pricing.format_yuan(r.cost)} "
             f"| {'、'.join(r.missed) if r.missed else '无'} |"
         )
     lines += [
         "",
         "> 说明：覆盖率由 `checker` 机械统计，不能证明文章读起来自然。"
         "最后一列要人工读几篇再补，别只看数字挑模型。",
+        "",
+    ]
+
+    # 平均值单独一张表：这是“一篇多少钱、多久”的直接答案
+    stats = summarize(rows)
+    lines += [
+        "## 平均（每生成一篇，含修复轮）",
+        "",
+        "| 模型 | 平均耗时(s) | 平均输入 tokens | 平均输出 tokens | 平均花费 | 单价（元/百万 tokens 输入·输出） |",
+        "|---|---|---|---|---|---|",
+    ]
+    prices = pricing.load_prices()
+    for s in stats:
+        price = prices.get(s["model"])
+        unit = f"{price.input}·{price.output}" if price else "未配"
+        lines.append(
+            f"| {s['label']} | {s['seconds']:.1f} | {s['prompt_tokens']:.0f} "
+            f"| {s['completion_tokens']:.0f} | {pricing.format_yuan(s['cost'])} | {unit} |"
+        )
+    lines += [
+        "",
+        "> 花费按「输入未命中缓存」计价，是上限；命中缓存更便宜。"
+        "单价在根目录 `prices.toml`，改那里即可，不必动代码。",
         "",
     ]
 
