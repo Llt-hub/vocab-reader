@@ -1,0 +1,49 @@
+"""后端抽象。错误一律抛 LLMError，带可读消息与下一步动作（04 §6.3）。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+
+@dataclass(slots=True)
+class ChatResult:
+    text: str
+    backend: str = ""
+    model: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Diagnosis:
+    ok: bool
+    kind: str = "ok"
+    message_zh: str = ""
+    next_action: str = ""
+    raw: str = ""
+
+    def describe(self) -> str:
+        if self.ok:
+            return self.message_zh or "连接正常"
+        return f"{self.message_zh} {self.next_action}".strip()
+
+
+class LLMError(Exception):
+    def __init__(self, kind: str, message_zh: str, next_action: str = "", raw: str = "") -> None:
+        super().__init__(message_zh)
+        self.kind = kind
+        self.message_zh = message_zh
+        self.next_action = next_action
+        self.raw = raw
+
+    def __str__(self) -> str:
+        return f"[{self.kind}] {self.message_zh} {self.next_action}".strip()
+
+
+@runtime_checkable
+class LLMBackend(Protocol):
+    name: str
+
+    def chat(self, messages: list[dict], *, timeout: float = 60.0) -> ChatResult: ...
+
+    def probe(self) -> Diagnosis: ...

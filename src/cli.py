@@ -1,0 +1,194 @@
+"""命令行入口：词表 → Prompt → 生成 → 覆盖率 → 落盘。
+
+    python -m src.cli --words naive,lasting,genuine --level AUTO --genre 说明
+    python -m src.cli --words words.txt
+
+默认走 demo_static（离线示例，不发请求）；配好密钥后加 --backend openai_compat 走真实接口。
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from . import checker, config, paths, prompt_builder
+from .lexicon import normalize_token
+from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError
+from .models import (
+    SOURCE_MANUAL,
+    SOURCE_PASTE,
+    GenParams,
+    GenRecord,
+    VocabPack,
+)
+
+SPLIT = re.compile(r"[,\n;，、\s]+")
+
+
+class CliError(Exception):
+    pass
+
+
+def parse_words(spec: str) -> tuple[list[str], str]:
+    """逗号/空格/换行分隔，或一个已存在的文件路径。返回 (词表, 来源)。"""
+    path = Path(spec)
+    source = SOURCE_PASTE
+    if path.is_file():
+        spec = path.read_text(encoding="utf-8", errors="replace")
+        source = SOURCE_MANUAL
+
+    words: list[str] = []
+    seen: set[str] = set()
+    for raw in SPLIT.split(spec):
+        word = normalize_token(raw)
+        if word and word not in seen:
+            seen.add(word)
+            words.append(word)
+    if not words:
+        raise CliError("没有解析出任何单词。用法：--words naive,lasting,genuine")
+    return words, source
+
+
+def make_pack(words: list[str], source: str, *, date: str) -> VocabPack:
+    return VocabPack(words=words, batch_date=date, source=source)
+
+
+def build_backend(name: str, cfg: config.LLMConfig) -> LLMBackend:
+    if name == config.BACKEND_DEMO:
+        return DemoStaticBackend()
+    raise CliError(
+        f"后端 {name!r} 还没实现（当前只有 demo_static）。"
+        "真实 API 后端在下一个块接入，见 NEXT.md。"
+    )
+
+
+def generate(pack: VocabPack, params: GenParams, backend: LLMBackend, *, timeout: float) -> tuple[ChatResult, object]:
+    messages = prompt_builder.build(pack, params)
+    result = backend.chat(messages, timeout=timeout)
+    return result, checker.coverage(result.text, pack)
+
+
+def render_markdown(record: GenRecord, *, note: str) -> str:
+    total = len(record.pack.words)
+    hit = total - len(record.missed)
+    lines = [
+        f"# {record.ts[:10]} · {total} 词 · {record.params.level}",
+        "",
+        f"- 来源：{note}",
+        f"- 后端：{record.backend} / {record.model}",
+        f"- 覆盖率：{record.coverage:.0%}（{hit}/{total}）",
+        f"- 缺失词：{'、'.join(record.missed) if record.missed else '无'}",
+        f"- 参数：level={record.params.level}，genre={record.params.genre}",
+        f"- 词表：{', '.join(record.pack.words)}",
+        "",
+        "## 正文",
+        "",
+        record.article.strip(),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def save_markdown(text: str, *, records_dir: Path | None = None) -> Path:
+    target_dir = records_dir or paths.RECORDS_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = target_dir / f"{stamp}.md"
+    n = 2
+    while path.exists():
+        path = target_dir / f"{stamp}-{n}.md"
+        n += 1
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def run(
+    words_spec: str,
+    *,
+    level: str = "AUTO",
+    genre: str = "说明",
+    backend_name: str = config.BACKEND_DEMO,
+    records_dir: Path | None = None,
+) -> tuple[GenRecord, Path, str]:
+    now = datetime.now()
+    words, source = parse_words(words_spec)
+    pack = make_pack(words, source, date=now.strftime("%Y-%m-%d"))
+
+    try:
+        params = GenParams(level=level, genre=genre)
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
+
+    cfg = config.LLMConfig(backend=backend_name)
+    backend = build_backend(backend_name, cfg)
+
+    diagnosis = backend.probe()
+    if not diagnosis.ok:
+        raise CliError(diagnosis.describe())
+
+    result, report = generate(pack, params, backend, timeout=60.0)
+    article = result.text
+    if not article.strip():
+        raise CliError("后端返回了空正文。若用的是离线示例，检查 examples/ 里的文件是否为空。")
+
+    note = "离线示例，非本次生成" if backend.name == config.BACKEND_DEMO else "AI 实时生成 · 刚刚"
+    record = GenRecord(
+        id=now.strftime("%Y%m%d%H%M%S"),
+        ts=now.isoformat(timespec="seconds"),
+        pack=pack,
+        params=params,
+        article=article,
+        coverage=report.rate,
+        missed=list(report.miss),
+        attempts=1,
+        model=result.model or backend.name,
+        backend=result.backend or backend.name,
+    )
+    text = render_markdown(record, note=note)
+    path = save_markdown(text, records_dir=records_dir)
+    return record, path, note
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="python -m src.cli",
+        description="把一批单词变成一篇可读的英文短文，并报告目标词覆盖率。",
+    )
+    p.add_argument("--words", "-w", required=True, help="逗号分隔的单词，或一个词表文件路径")
+    p.add_argument("--level", "-l", default="AUTO", help="AUTO（默认，不约束水平）/ CET4 / CET6")
+    p.add_argument("--genre", "-g", default="说明", help="文体：说明 / 叙事 / 议论 …")
+    p.add_argument(
+        "--backend", "-b", default=config.BACKEND_DEMO, choices=[config.BACKEND_DEMO],
+        help="LLM 后端（目前只有 demo_static，离线示例，不发请求）",
+    )
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        record, path, note = run(
+            args.words, level=args.level, genre=args.genre, backend_name=args.backend
+        )
+    except CliError as exc:
+        print(f"出错了：{exc}", file=sys.stderr)
+        return 2
+
+    total = len(record.pack.words)
+    hit = total - len(record.missed)
+    print()
+    print(record.article.strip())
+    print()
+    print("—" * 40)
+    print(f"来源：{note}")
+    print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
+    print(f"缺失词：{'、'.join(record.missed) if record.missed else '无'}")
+    print(f"已保存：{path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
