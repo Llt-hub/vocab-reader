@@ -71,6 +71,17 @@ api_key = "sk-..."           # 填这里；其它段留空会被自动跳过
 
 `.streamlit/secrets.toml` 已在 `.gitignore` 里，不会被提交。
 
+### 不想开终端？有界面
+
+```bash
+pip install streamlit
+streamlit run app.py
+```
+
+浏览器里会打开一页：左边贴词、选水平与速度档、点「生成文章」，右边直接看带加粗目标词的正文和覆盖率；另一个标签页能翻历史记录。页面和命令行走的是同一套生成逻辑，不是两个版本。
+
+> 只想要命令行的人可以一直不装 Streamlit——`app.py` 不参与命令行路径。
+
 ---
 
 ## 费用与耗时
@@ -178,7 +189,7 @@ provider = "siliconflow"
 - **词组（give up / take off）**：暂不支持，会明确丢弃并告诉你；
 - **词义、音标、例句**：还没有词库数据（`data/lexicon/lexicon.json` 不存在），所以不显示释义；
 - **间隔重复（SRS）记忆算法**：只预留了结构，不做复习调度；
-- **图形界面**：命令行可用，Streamlit 单页在路线图上。
+- **词组**：见上一条；**生词本 / 账号**：不做，数据只在本机。
 
 ---
 
@@ -196,7 +207,8 @@ src/
   config.py         读 secrets.toml / 环境变量，多 provider 支持
   llm/              后端适配：openai_compat / demo_static（离线）
 docs/               设计与测试记录（06 里有全部实测数据）
-tests/              step1–step10，每个脚本自带断言，直接 python 跑
+tests/              step1–step11，每个脚本自带断言，直接 python 跑
+app.py              Streamlit 单页界面（`streamlit run app.py`）
 models.toml         横评用的候选模型清单
 prices.toml         单价表（元 / 百万 token）
 ```
@@ -204,6 +216,7 @@ prices.toml         单价表（元 / 百万 token）
 跑测试（全部离线，不发请求）：
 
 ```bash
+python tests/step11_app.py          # 界面：用 Streamlit 自带的 AppTest，不需要浏览器
 python tests/step10_importer.py     # 以及 step1 … step9
 ```
 
