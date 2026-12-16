@@ -1,0 +1,25 @@
+"""项目内所有路径的唯一推导入口。不读系统剪贴板、不弹对话框、不出现绝对路径。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+DATA_DIR = ROOT / "data"
+LEXICON_DIR = DATA_DIR / "lexicon"
+LEXICON_FILE = LEXICON_DIR / "lexicon.json"
+VOCAB_DIR = DATA_DIR / "vocab"
+RECORDS_DIR = DATA_DIR / "records"
+REVIEWS_FILE = DATA_DIR / "reviews.jsonl"
+
+EXAMPLES_DIR = ROOT / "examples"
+LOG_DIR = ROOT / "log"
+
+SECRETS_FILE = ROOT / ".streamlit" / "secrets.toml"
+SECRETS_EXAMPLE_FILE = ROOT / ".streamlit" / "secrets.example.toml"
+
+
+def ensure_dirs() -> None:
+    for d in (DATA_DIR, LEXICON_DIR, VOCAB_DIR, RECORDS_DIR, EXAMPLES_DIR, LOG_DIR):
+        d.mkdir(parents=True, exist_ok=True)
