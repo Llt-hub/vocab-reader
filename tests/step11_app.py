@@ -48,6 +48,30 @@ model = "fake-model"
     encoding="utf-8",
 )
 
+# 多家的配置：deepseek 写了 model；zhipu 只填了 key（model 空，要靠 models.toml 补）；
+# ghost 既没 model、models.toml 里也没有候选，应当被排除在选择器外。
+MULTI_SECRETS = Path(tempfile.mkdtemp()) / "multi_secrets.toml"
+MULTI_SECRETS.write_text(
+    """
+[llm]
+provider = "deepseek"
+
+[provider.deepseek]
+base_url = "https://api.deepseek.com/v1"
+api_key = "sk-not-a-real-key"
+model = "deepseek-flash"
+
+[provider.zhipu]
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+api_key = "sk-not-a-real-key"
+
+[provider.ghost]
+base_url = "https://example.invalid/v1"
+api_key = "sk-not-a-real-key"
+""",
+    encoding="utf-8",
+)
+
 
 def use_secrets(path: Path) -> None:
     """让 app 读指定的配置文件（模拟"刚 clone 完没填 key"与"已经填好"两种状态）。"""
@@ -128,6 +152,29 @@ def main() -> int:
     assert labels == ["生成", "历史"], labels
     assert at4.selectbox, "历史页没有下拉框（说明没读到记录）"
     print(f"  [ok] 标签页 {labels}，历史下拉框 {len(at4.selectbox)} 个")
+
+    print("9) 模型选择器：说清「配置里的默认」是谁，价格随选中的模型变")
+    use_secrets(MULTI_SECRETS)
+    at5 = new_app()
+    box = [s for s in at5.sidebar.selectbox if s.label == "用哪一家模型"][0]
+    opts = box.options
+    # 「配置里的默认」必须把解析出来的名字写出来，不能只写「默认」
+    assert opts[0].startswith("配置里的默认（deepseek / deepseek-flash）"), opts
+    # 被选为默认的那家要带标记，价格要带量级
+    ds = [o for o in opts if o.startswith("deepseek / deepseek-flash")][0]
+    assert "· 默认" in ds and "分/篇" in ds, ds
+    # 只填了 key、没写 model 的 zhipu 应从 models.toml 补出模型名，而不是显示「默认模型」
+    zp = [o for o in opts if o.startswith("zhipu / ")][0]
+    assert "glm-5.3-flash" in zp, zp
+    # 既没 model 又没候选的 ghost 不该出现在列表里，但要说明为什么
+    assert not any(o.startswith("ghost") for o in opts), opts
+    assert any("ghost" in str(c.value) for c in at5.sidebar.caption), "没说明 ghost 为何没列出"
+    # 换一个模型，底部价格参考要跟着变
+    box.select(zp).run()
+    caps = [str(c.value) for c in at5.sidebar.caption]
+    assert any(c.startswith("价格参考：glm-5.3-flash") for c in caps), caps
+    assert any("仅为参考" in c for c in caps), caps
+    print(f"  [ok] 选项 {len(opts)} 个，默认有名字、无模型的补了名、选谁显示谁的价格")
 
     print("\n全部通过")
     return 0

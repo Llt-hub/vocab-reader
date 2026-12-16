@@ -21,7 +21,22 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import cli, config, highlight, importer, paths
+from src import cli, candidates, config, highlight, importer, paths, pricing
+
+# 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
+# 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
+MEASURED_PER_ARTICLE = {
+    "deepseek-flash": 0.006,
+    "deepseek-v4-pro": 0.038,
+    "kimi-k3": 0.218,
+    "kimi-k3.1-pro": 0.174,
+    "glm-5.3-flash": 0.0094,
+    "glm-5.4": 0.042,
+    "qwen3.8-flash": 0.0082,
+    "qwen3.7-plus": 0.022,
+    "deepseek-ai/DeepSeek-V4-Flash": 0.0024,
+    "Qwen/Qwen3-8B": 0.0,
+}
 
 
 def _relaunch_in_streamlit() -> None:
@@ -79,6 +94,60 @@ def _transport_ready() -> bool:
     return bool(cfg.base_url and cfg.api_key)
 
 
+def _default_choice() -> tuple[str, str]:
+    """配置里的默认是谁 —— 直接读一遍，页面要把名字写出来，别只写「默认」。"""
+    try:
+        cfg = config.load_config(
+            require_model=False, require_transport=False, skip_missing_provider=True
+        )
+    except config.ConfigError:
+        return "", ""
+    return cfg.provider, cfg.model
+
+
+def _catalog_models() -> dict[str, str]:
+    """models.toml 里每家第一个候选的模型名。
+
+    secrets.toml 里只填了 api_key、没写 model 的家，靠它补一个能用的名字，
+    否则选择器上只能显示「默认模型」，选中还会因为「空 model」直接报错。
+    """
+    try:
+        specs = candidates.load_candidates()
+    except candidates.CandidateError:
+        return {}
+    out: dict[str, str] = {}
+    for spec in specs:
+        if spec.provider and spec.model:
+            out.setdefault(spec.provider, spec.model)
+    return out
+
+
+def _short_money(model: str) -> str:
+    """选择器里用的极短价格标签。"""
+    measured = MEASURED_PER_ARTICLE.get(model)
+    if measured is None:
+        return "未收录价"
+    if measured == 0:
+        return "免费"
+    cents = measured * 100
+    if cents < 10:
+        return f"{cents:.1f} 分/篇"
+    return f"{measured:.2f} 元/篇"
+
+
+def _money_hint(model: str) -> str:
+    """一个模型的量级提示：实测每篇多少钱 + 单价。查不到就如实说查不到。"""
+    measured = MEASURED_PER_ARTICLE.get(model)
+    if measured is None:
+        return "这一家没有实测花费，未收录单价"
+    if measured == 0:
+        return "免费模型"
+    if measured < 0.01:
+        return f"实测一篇约 {pricing.format_yuan(measured)}（不到 1 分）"
+    cents = measured * 100
+    return f"实测一篇约 {pricing.format_yuan(measured)}（{cents:.1f} 分）"
+
+
 # ---------- 生成 ----------
 
 def _generate(
@@ -88,6 +157,7 @@ def _generate(
     genre: str,
     think: bool,
     provider: str,
+    model: str,
     min_coverage: float,
 ):
     """跑一次生成，边跑边把正文写进页面。返回 (record, path, note, elapsed, dropped)。"""
@@ -125,6 +195,7 @@ def _generate(
         genre=genre,
         backend_name=backend_name,
         provider=provider,
+        model=model,
         think=think,
         min_coverage=min_coverage,
         on_dropped=dropped.extend,
@@ -219,14 +290,39 @@ def main() -> None:
             help="覆盖率低于这个值才补一轮；补到门槛就停。想一个词都不许漏就拉到 100%。",
         )
 
+        dprov, dmodel = _default_choice()
+        catalog = _catalog_models()
+        provider, model = "", ""
+
         if providers:
-            names = ["配置里的默认"] + [
-                f"{name}（{p.model or '默认模型'}）" for name, p in providers.items()
+            # 第一项是「配置里的默认」，但要把解析出来的名字写出来——
+            # 只写「默认」的话，谁也不知道点下去用的是哪家哪个模型。
+            rows: list[tuple[str, str, str]] = [
+                (f"配置里的默认（{dprov or '未指定'} / {dmodel or '未指定模型'}）", "", "")
             ]
-            picked = st.selectbox("用哪一家", names, index=0)
-            provider = "" if picked == names[0] else picked.split("（")[0]
+            skipped: list[str] = []
+            for name, p in providers.items():
+                picked_model = p.model or catalog.get(name, "")
+                if not picked_model:
+                    # 只填了 key、没写 model，也没在 models.toml 里留候选：
+                    # 列出来也只会点完就报「空 model」，不如提前说清楚。
+                    skipped.append(name)
+                    continue
+                label = f"{name} / {picked_model}"
+                if name == dprov:
+                    label += " · 默认"
+                label += f" ｜ {_short_money(picked_model)}"
+                rows.append((label, name, picked_model))
+
+            labels = [row[0] for row in rows]
+            _, provider, model = rows[labels.index(st.selectbox("用哪一家模型", labels, index=0))]
+            if skipped:
+                st.caption(
+                    "这几家填了 key 但没写 model，也没在 models.toml 里留候选，未列出："
+                    + "、".join(skipped)
+                )
         else:
-            provider = ""
+            st.caption("还没配任何一家 key，只能用离线示例。")
 
         if ready:
             st.success("已读到 API key，会调用真实模型。")
@@ -238,7 +334,12 @@ def main() -> None:
             )
 
         st.divider()
-        st.caption("单价参考：DeepSeek Flash 一篇约 0.006 元（0.6 分）。")
+        shown_model = model or dmodel
+        if shown_model:
+            st.caption(f"价格参考：{shown_model} ｜ {_money_hint(shown_model)}")
+        else:
+            st.caption("价格参考：还没选到具体模型。")
+        st.caption("仅为参考：实际按 token 用量计费，缓存命中与时段价都会让账单不一样。")
 
     tab_write, tab_history = st.tabs(["生成", "历史"])
 
@@ -287,6 +388,7 @@ def main() -> None:
                         genre=genre,
                         think=("更稳" in mode_label),
                         provider=provider,
+                        model=model,
                         min_coverage=min_coverage,
                     )
                 except cli.CliError as exc:

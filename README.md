@@ -61,7 +61,7 @@ cp .streamlit/secrets.example.toml .streamlit/secrets.toml
 
 ```toml
 [llm]
-provider = "deepseek"        # 用哪一家
+provider = "deepseek"        # 默认用哪一家
 
 [provider.deepseek]
 api_key = "sk-..."           # 填这里；其它段留空会被自动跳过
