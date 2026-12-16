@@ -168,7 +168,14 @@ def load_config(
     *,
     require_model: bool = True,
     require_transport: bool = True,
+    skip_missing_provider: bool = False,
 ) -> LLMConfig:
+    """require_transport=False 时先不要求 base_url/api_key（值可能来自 [provider.名字]）。
+
+    skip_missing_provider=True 时，指定的 provider 段落还没填 key（或名字根本不存在）
+    不再报错，而是当成「还没配」原样返回空地址——auto 判定用它，
+    这样刚 clone 下来复制完模板就能直接跑离线示例。
+    """
     path = secrets_path or paths.SECRETS_FILE
     data = _read_toml(path)
     section = data.get("llm", {}) if isinstance(data, dict) else {}
@@ -214,9 +221,14 @@ def load_config(
     if cfg.provider:
         # 但 [llm] 里明确写了的 model 优先：想临时换模型只改一行，不必去动 provider 段
         explicit_model = cfg.model
-        apply_provider(cfg, load_providers(path), cfg.provider)
-        if explicit_model:
-            cfg.model = explicit_model
+        providers = load_providers(path)
+        if skip_missing_provider and cfg.provider not in providers:
+            # 这家还没填 key（空 key 的段落会被跳过）：当成还没配，不拦
+            cfg.provider = ""
+        else:
+            apply_provider(cfg, providers, cfg.provider)
+            if explicit_model:
+                cfg.model = explicit_model
 
     return validate(cfg, require_model=require_model, require_transport=require_transport)
 

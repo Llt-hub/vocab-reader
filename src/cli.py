@@ -85,11 +85,11 @@ def resolve_config(name: str, *, provider: str = "", model: str = "") -> config.
     provider / model 是命令行覆盖项：secrets.toml 里配了多家 key 之后，换一家只是换个名字。
     name 为 auto 时按配置自行判断：有可用的密钥就走真实接口，否则退回离线示例。
     """
-    if name == config.BACKEND_AUTO:
-        name = _auto_backend(provider=provider)
-    if name == config.BACKEND_DEMO:
-        return config.LLMConfig(backend=config.BACKEND_DEMO)
     try:
+        if name == config.BACKEND_AUTO:
+            name = _auto_backend(provider=provider)
+        if name == config.BACKEND_DEMO:
+            return config.LLMConfig(backend=config.BACKEND_DEMO)
         # provider / model 会覆盖这两项，所以先不因为空值拒绝，覆盖之后再完整校验一次
         cfg = config.load_config(
             require_model=not model, require_transport=not provider
@@ -108,12 +108,16 @@ def resolve_config(name: str, *, provider: str = "", model: str = "") -> config.
 def _auto_backend(*, provider: str = "") -> str:
     """auto 的判定：命令行指定了 provider、或配置里有能用的地址+密钥，就走真实接口。
 
-    判定失败（配置本身写坏）时不吞异常——把配置错误原样抛给用户，比悄悄退回离线示例好：
-    否则用户会以为「模型生成的文章」其实是示例文件。
+    这里把「选了一家但那段还没填 key」当成**还没配**（走离线示例），而不是报错：
+    刚 clone 下来照着 README 复制模板、还没填 key 的时候，这是唯一正常的中间状态。
+    真写坏的配置（TOML 语法、填了 key 没填 base_url）仍然照原样抛出——
+    悄悄退回离线示例会让人以为「模型生成的文章」其实是示例文件。
     """
     if provider:
         return config.BACKEND_OPENAI
-    cfg = config.load_config(require_model=False, require_transport=False)
+    cfg = config.load_config(
+        require_model=False, require_transport=False, skip_missing_provider=True
+    )
     if cfg.base_url and cfg.api_key:
         return config.BACKEND_OPENAI
     return config.BACKEND_DEMO
