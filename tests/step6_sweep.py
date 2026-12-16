@@ -248,14 +248,25 @@ provider = "乙家"
     print(f"  [ok] 读到 {len(got)} 家：{'、'.join(sorted(got))}")
 
     bad_file = secret_dir / "secrets_bad.toml"
-    bad_file.write_text('[provider.deepseek]\nbase_url="https://api.deepseek.com/v1"\n', encoding="utf-8")
+    bad_file.write_text('[provider.deepseek]\napi_key="sk-ds"\n', encoding="utf-8")
     try:
         config.load_providers(bad_file)
     except config.ConfigError as exc:
-        assert "deepseek" in str(exc) and "api_key" in str(exc)
-        print(f"  [ok] 缺 key 时点名：{str(exc)[:30]}…")
+        assert "deepseek" in str(exc) and "base_url" in str(exc)
+        print(f"  [ok] 有 key 没地址时点名：{str(exc)[:30]}…")
     else:
-        raise AssertionError("缺 api_key 应当报 ConfigError")
+        raise AssertionError("有 api_key 却缺 base_url 应当报 ConfigError")
+
+    print("10) 空 api_key 的段落视为「还没填」，静默跳过而不是报错")
+    empty_file = secret_dir / "secrets_empty.toml"
+    empty_file.write_text(
+        '[provider.deepseek]\nbase_url="https://api.deepseek.com/v1"\napi_key="sk-ds"\n'
+        '[provider.minimax]\nbase_url="https://api.minimax.cn/v1"\napi_key=""\n',
+        encoding="utf-8",
+    )
+    got = config.load_providers(empty_file)
+    assert set(got) == {"deepseek"}, got
+    print(f"  [ok] 只启用已填 key 的：{'、'.join(sorted(got))}；minimax 被跳过")
 
     print("\n全部通过")
     return 0

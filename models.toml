@@ -1,39 +1,38 @@
 # 模型候选清单 —— 横评跑哪些模型，改这里，不用改代码。
 #
 # 密钥不放这个文件：按 provider 名字去 .streamlit/secrets.toml 的 [provider.名字] 找。
-# 也可以完全不写 provider：那样就用 secrets.toml 里 [llm] 那一家（单一服务商时最省事）。
+# 哪家的 api_key 是空的，那家的候选会被自动跳过并提示，不会发请求，也不中断整轮。
 #
 # 跑法：python -m src.cli --words "..." --sweep --repeats 2
 #
-# 没配的那家会被自动跳过并提示，不会发请求，也不会中断整轮。
-# 注：model 标识务必以服务商控制台的「模型广场」为准；写错只会得到 E_NOT_FOUND，几乎不花钱。
+# 注：model 标识以服务商控制台为准；写错只会得到 E_NOT_FOUND，几乎不花钱。
 
-# ── DeepSeek ────────────────────────────────────────────────
+# ── DeepSeek（深度求索）────────────────────────────────────
 [[model]]
-label = "DeepSeek V4 Flash"
-model = "deepseek-v4-flash"
+label = "DeepSeek Flash"
+model = "deepseek-flash"
 provider = "deepseek"
-note = "便宜，先测它"
+note = "主力小尺寸，便宜；闲时半价"
 
 [[model]]
-label = "DeepSeek V4 Pro"
-model = "deepseek-v4-pro"
+label = "DeepSeek Pro"
+model = "deepseek-pro"
 provider = "deepseek"
 note = "旗舰，质量上限参照"
 
-# ── 月之暗面 Kimi ────────────────────────────────────────────
+# ── 月之暗面 Kimi ──────────────────────────────────────────
 [[model]]
 label = "Kimi K2.6"
 model = "kimi-k2.6"
 provider = "moonshot"
-note = "长上下文强，看英语写作"
+note = "长上下文强，看英语写作自然度"
 
-# ── 智谱 GLM ────────────────────────────────────────────────
+# ── 智谱 GLM ───────────────────────────────────────────────
 [[model]]
 label = "GLM-5.3-Flash"
 model = "glm-5.3-flash"
 provider = "zhipu"
-note = "小模型档"
+note = "小模型档，便宜"
 
 [[model]]
 label = "GLM-5.4"
@@ -41,16 +40,34 @@ model = "glm-5.4"
 provider = "zhipu"
 note = "旗舰"
 
-# ── 阿里通义 ────────────────────────────────────────────────
+# ── 阿里通义千问 ───────────────────────────────────────────
 [[model]]
 label = "Qwen3.8-Flash"
 model = "qwen3.8-flash"
 provider = "qwen"
 note = "小模型档"
 
-# ── 硅基流动（一个 key 打通多家模型，适合广撒） ───────────────
+# ── MiniMax（稀宇科技）─────────────────────────────────────
 [[model]]
-label = "硅基流动 / Qwen3-8B"
-model = "Qwen/Qwen3-8B"
-provider = "siliconflow"
-note = "免费模型，地板参照"
+label = "MiniMax-M2.7"
+model = "MiniMax-M2.7"
+provider = "minimax"
+note = "性价比档"
+
+[[model]]
+label = "MiniMax-M4"
+model = "MiniMax-M4"
+provider = "minimax"
+note = "2026-12 新旗舰；默认开思考，max_tokens 要调大（见该条注释）"
+max_tokens = 4096
+
+# ── 硅基流动（第三方聚合，不是模型厂商；有账号再启用）─────────
+# 它把 DeepSeek / Qwen / GLM / Kimi / MiniMax 摆在一起卖，用一个 key 测多家最省事。
+# 但你已经有各家官方 key 时，不必再注册它——官方直连的结论更可信。
+# 想用就取消下面三行的注释，并在 secrets.toml 配 [provider.siliconflow]。
+#
+# [[model]]
+# label = "硅基流动 / Qwen3-8B"
+# model = "Qwen/Qwen3-8B"
+# provider = "siliconflow"
+# note = "免费模型，地板参照"

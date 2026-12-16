@@ -91,15 +91,13 @@ def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
             base_url=str(section.get("base_url", "")).strip(),
             api_key=str(section.get("api_key", "")).strip(),
         )
+        # 空 key 视为「还没填」，整段跳过：这样五家的段落可以一直留在文件里，填一个用一 个
+        if not item.api_key:
+            continue
         if not item.base_url:
             raise ConfigError(
-                f"[provider.{name}] 缺 base_url。",
-                "填这家服务商的接口地址，大多数以 /v1 结尾。",
-            )
-        if not item.api_key:
-            raise ConfigError(
-                f"[provider.{name}] 缺 api_key。",
-                "把这家服务商的密钥填进去；不想用了就整段删掉，别留空壳。",
+                f"[provider.{name}] 填了 api_key 但没有 base_url。",
+                "补上这家服务商的接口地址，大多数以 /v1 结尾。",
             )
         for attr, cast in (("max_tokens", int), ("temperature", float)):
             value = section.get(attr)
