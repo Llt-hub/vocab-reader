@@ -115,6 +115,12 @@ class GenOutcome:
     history: list[dict[str, Any]] = field(default_factory=list)
     model: str = ""
     backend: str = ""
+    # 有几轮被 max_tokens 截断过。只记录不阻断：截断是参数问题，不是模型质量问题
+    truncated_rounds: int = 0
+
+    @property
+    def truncated(self) -> bool:
+        return self.truncated_rounds > 0
 
     @property
     def passed(self) -> bool:
@@ -126,6 +132,9 @@ class GenOutcome:
             "report": self.report.to_dict(),
             "attempts": self.attempts,
             "history": list(self.history),
+            "model": self.model,
+            "backend": self.backend,
+            "truncated_rounds": self.truncated_rounds,
         }
 
 
@@ -142,6 +151,8 @@ class GenRecord:
     attempts: int = 1
     model: str = ""
     backend: str = ""
+    # 被 max_tokens 截断的轮数；>0 时界面要给一句"建议调大 max_tokens"
+    truncated_rounds: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -156,6 +167,7 @@ class GenRecord:
             "attempts": self.attempts,
             "model": self.model,
             "backend": self.backend,
+            "truncated_rounds": self.truncated_rounds,
         }
 
     @classmethod
@@ -172,6 +184,7 @@ class GenRecord:
             attempts=int(data.get("attempts", 1)),
             model=data.get("model", ""),
             backend=data.get("backend", ""),
+            truncated_rounds=int(data.get("truncated_rounds", 0)),
         )
 
 

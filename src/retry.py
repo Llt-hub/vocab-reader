@@ -65,7 +65,14 @@ def generate(
     text = result.text
     report = checker.coverage(text, pack)
     history: list[dict] = [
-        {"attempt": 1, "kind": "draft", "rate": report.rate, "missed": list(report.miss)}
+        {
+            "attempt": 1,
+            "kind": "draft",
+            "rate": report.rate,
+            "missed": list(report.miss),
+            "finish_reason": result.finish_reason,
+            "truncated": result.truncated,
+        }
     ]
     attempts = 1
 
@@ -81,7 +88,14 @@ def generate(
         text = result.text
         report = checker.coverage(text, pack)
         history.append(
-            {"attempt": attempts, "kind": "repair", "rate": report.rate, "missed": list(report.miss)}
+            {
+                "attempt": attempts,
+                "kind": "repair",
+                "rate": report.rate,
+                "missed": list(report.miss),
+                "finish_reason": result.finish_reason,
+                "truncated": result.truncated,
+            }
         )
 
     return GenOutcome(
@@ -91,4 +105,5 @@ def generate(
         history=history,
         model=result.model or backend.name,
         backend=result.backend or backend.name,
+        truncated_rounds=sum(1 for h in history if h.get("truncated")),
     )

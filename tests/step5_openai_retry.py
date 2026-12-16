@@ -245,6 +245,48 @@ def main() -> int:
             raise AssertionError("应当报 ValueError")
     print("  [ok] 都明确报 ValueError")
 
+    print("12) max_tokens / temperature：配了才发，不配不出现")
+    with Server() as srv:
+        srv.chat_plan = [ok("fine.")]
+        make_backend(srv).chat([{"role": "user", "content": "hi"}], timeout=5)
+        body = [r for r in srv.requests if "chat/completions" in r["path"]][0]["body"]
+        assert "max_tokens" not in body and "temperature" not in body, body
+        print("  [ok] 未配置时请求体里没有这两个字段（避免平台 400）")
+
+    with Server() as srv:
+        srv.chat_plan = [ok("fine.")]
+        cfg = config.LLMConfig(
+            backend=config.BACKEND_OPENAI, base_url=srv.base_url, model="m",
+            api_key=KEY, max_tokens=1024, temperature=0.8,
+        )
+        OpenAICompatBackend(cfg).chat([{"role": "user", "content": "hi"}], timeout=5)
+        body = [r for r in srv.requests if "chat/completions" in r["path"]][0]["body"]
+        assert body["max_tokens"] == 1024 and body["temperature"] == 0.8, body
+        print("  [ok] 配置后按值写入请求体")
+
+    print("13) finish_reason=length：标记截断但不阻断，覆盖率照常算")
+    with Server() as srv:
+        srv.chat_plan = [(200, {"model": "m", "choices": [
+            {"message": {"content": "The librarian offered a casual"}, "finish_reason": "length"}]})]
+        pack = VocabPack(words=["casual", "genuine"], batch_date="d", source="paste")
+        params = GenParams(level="AUTO", genre="说明", min_coverage=0.9)
+        outcome = retry.generate(pack, params, make_backend(srv), max_attempts=3, timeout=5,
+                                 network_retries=0, sleep=lambda s: None)
+        assert outcome.attempts == 3, outcome.attempts
+        assert outcome.truncated and outcome.truncated_rounds == 3
+        assert all(h["finish_reason"] == "length" for h in outcome.history)
+        print(f"  [ok] truncated_rounds={outcome.truncated_rounds}，未抛异常，覆盖率 {outcome.report.rate:.0%}")
+
+    print("14) 正常结束不误报截断")
+    with Server() as srv:
+        srv.chat_plan = [(200, {"model": "m", "choices": [
+            {"message": {"content": FULL}, "finish_reason": "stop"}]})]
+        pack = VocabPack(words=["casual"], batch_date="d", source="paste")
+        outcome = retry.generate(pack, GenParams(), make_backend(srv), max_attempts=2, timeout=5,
+                                 network_retries=0, sleep=lambda s: None)
+        assert not outcome.truncated
+        print("  [ok] finish_reason=stop → truncated=False")
+
     print("\n全部通过")
     return 0
 

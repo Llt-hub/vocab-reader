@@ -136,11 +136,17 @@ class OpenAICompatBackend:
             ) from exc
 
     def chat(self, messages: list[dict], *, timeout: float = 0.0) -> ChatResult:
-        payload = {"model": self.model, "messages": messages, "stream": False}
+        payload: dict[str, Any] = {"model": self.model, "messages": messages, "stream": False}
+        # 只发用户显式配过的项：有的平台对多余参数直接 400
+        if self.cfg.max_tokens:
+            payload["max_tokens"] = self.cfg.max_tokens
+        if self.cfg.temperature is not None:
+            payload["temperature"] = self.cfg.temperature
         data = self._post("/chat/completions", payload, timeout=timeout or self.timeout)
 
         try:
-            text = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            text = choice["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMError(
                 KIND_SHAPE,
@@ -153,7 +159,8 @@ class OpenAICompatBackend:
             raise LLMError(
                 KIND_EMPTY,
                 "对方返回了空正文。",
-                "可能是触发了内容审核，或该模型只返回了工具调用。换个说法或换模型再试。",
+                "可能是触发了内容审核，或该模型只返回了工具调用。"
+                "若该模型默认开启思考链，思考 token 会吃掉 max_tokens，把 max_tokens 调大再试。",
                 raw=_snippet(str(data), self.cfg.api_key),
             )
 
@@ -162,6 +169,7 @@ class OpenAICompatBackend:
             backend=self.name,
             model=str(data.get("model") or self.model),
             usage=data.get("usage") if isinstance(data.get("usage"), dict) else {},
+            finish_reason=str(choice.get("finish_reason") or ""),
         )
 
     def probe(self) -> Diagnosis:

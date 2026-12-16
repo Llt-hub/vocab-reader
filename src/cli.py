@@ -104,6 +104,11 @@ def render_markdown(record: GenRecord, *, note: str, history: list[dict] | None 
         f"- 参数：level={record.params.level}，genre={record.params.genre}",
         f"- 词表：{', '.join(record.pack.words)}",
     ]
+    if record.truncated_rounds:
+        lines.append(
+            f"- ⚠️ 输出被截断：{record.truncated_rounds} 轮（finish_reason=length）。"
+            "这是 max_tokens 太小，不是模型问题；覆盖率偏低请先调大 max_tokens 再判断。"
+        )
     if history:
         trail = "；".join(
             f"第{h['attempt']}轮 {h.get('kind', '')} {h['rate']:.0%}" for h in history
@@ -179,6 +184,7 @@ def run(
         attempts=outcome.attempts,
         model=outcome.model,
         backend=outcome.backend,
+        truncated_rounds=outcome.truncated_rounds,
     )
     text = render_markdown(record, note=note, history=outcome.history)
     path = save_markdown(text, records_dir=records_dir)
@@ -229,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
     print(f"缺失词：{'、'.join(record.missed) if record.missed else '无'}")
     print(f"生成轮数：{record.attempts}")
+    if record.truncated_rounds:
+        print(f"注意：{record.truncated_rounds} 轮输出被截断（max_tokens 偏小），覆盖率偏低未必是模型的问题。")
     print(f"已保存：{path}")
     return 0
 

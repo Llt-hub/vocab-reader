@@ -20,7 +20,6 @@ ENV_MAP = {
     "VOCAB_READER_MODEL": "model",
     "VOCAB_READER_API_KEY": "api_key",
 }
-
 DEFAULT_BASE_URLS = {
     BACKEND_OLLAMA: "http://localhost:11434",
 }
@@ -45,6 +44,10 @@ class LLMConfig:
     model: str = ""
     api_key: str = ""
     timeout: float = 60.0
+    # 0 表示不发送该字段，交给平台默认；非零才写进请求体
+    max_tokens: int = 0
+    # None 表示不发送，用平台默认温度
+    temperature: float | None = None
 
     @property
     def needs_key(self) -> bool:
@@ -90,6 +93,18 @@ def load_config(secrets_path: Path | None = None) -> LLMConfig:
         value = os.environ.get(env_key)
         if value:
             setattr(cfg, field_name, value.strip())
+
+    # 可选数字项：配置文件与同名的 VOCAB_READER_* 环境变量都能设，环境变量优先
+    for key, cast in (("max_tokens", int), ("temperature", float)):
+        raw = os.environ.get(f"VOCAB_READER_{key.upper()}") or section.get(key)
+        if raw is None or raw == "":
+            continue
+        try:
+            setattr(cfg, key, cast(raw))
+        except (TypeError, ValueError):
+            raise ConfigError(
+                f"{key} 必须是数字。", f"当前值：{raw!r}"
+            ) from None
 
     return validate(cfg)
 
@@ -137,6 +152,17 @@ def validate(cfg: LLMConfig) -> LLMConfig:
 
     if cfg.timeout <= 0:
         raise ConfigError("timeout 必须大于 0。", f"当前值：{cfg.timeout}")
+
+    if cfg.max_tokens < 0:
+        raise ConfigError(
+            "max_tokens 不能是负数。", "填 0 表示不发送该字段、用平台默认值。"
+        )
+
+    if cfg.temperature is not None and not 0 <= cfg.temperature <= 2:
+        raise ConfigError(
+            f"temperature 应在 0 到 2 之间，当前是 {cfg.temperature}。",
+            "写文章一般用 0.7–0.9；不想指定就删掉这一项，用平台默认。",
+        )
 
     return cfg
 

@@ -12,6 +12,12 @@ class ChatResult:
     backend: str = ""
     model: str = ""
     usage: dict[str, Any] = field(default_factory=dict)
+    # "stop" 正常结束；"length" 表示被 max_tokens 截断。记录而不报错：截断可修，别让它看起来像生成质量问题
+    finish_reason: str = ""
+
+    @property
+    def truncated(self) -> bool:
+        return self.finish_reason == "length"
 
 
 @dataclass(slots=True)
