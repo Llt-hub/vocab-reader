@@ -137,6 +137,50 @@ def main() -> int:
     assert cfg.model == "qwen3.8-flash" and cfg.provider == "qwen", cfg.model
     print(f"  [ok] 覆盖为 {cfg.provider} / {cfg.model}")
 
+    print("9) 刚复制完模板、还没填 key：不报错，auto 退回离线示例")
+    # 这是陌生人第一次运行的状态：provider 指着一家人人都有的名字，但那一家的 api_key 还是空的
+    template = """
+[llm]
+provider = "deepseek"
+backend = "auto"
+
+[provider.deepseek]
+base_url = "https://api.deepseek.com/v1"
+api_key = ""
+model = "deepseek-flash"
+"""
+    path = write(template)
+    cfg = config.load_config(
+        path, require_model=False, require_transport=False, skip_missing_provider=True
+    )
+    assert not cfg.base_url and not cfg.api_key and cfg.backend == "auto", cfg
+    print("  [ok] skip_missing_provider 时把它当成还没配，返回空地址而不是抛错")
+
+    saved = config.paths.SECRETS_FILE
+    config.paths.SECRETS_FILE = path
+    try:
+        assert cli._auto_backend() == config.BACKEND_DEMO
+        print("  [ok] auto 判定为 demo_static（不会一上来就 traceback）")
+    finally:
+        config.paths.SECRETS_FILE = saved
+
+    print("10) 环境变量直接给地址与密钥时，优先于 [llm] provider 指向的空段落")
+    text = template
+    saved_env = {k: __import__("os").environ.get(k) for k in ("VOCAB_READER_BASE_URL", "VOCAB_READER_API_KEY")}
+    __import__("os").environ["VOCAB_READER_BASE_URL"] = "https://example.invalid/v1"
+    __import__("os").environ["VOCAB_READER_API_KEY"] = KEY
+    try:
+        cfg = config.load_config(path, require_transport=True, require_model=False)
+        assert cfg.base_url == "https://example.invalid/v1" and cfg.api_key == KEY, cfg
+        assert KEY not in str(cfg.model)
+        print("  [ok] env 赢过 [provider.deepseek] 的空 key，不必为了试一家去改文件")
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                __import__("os").environ.pop(k, None)
+            else:
+                __import__("os").environ[k] = v
+
     print("\n全部通过")
     return 0
 
