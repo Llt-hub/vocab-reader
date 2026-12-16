@@ -107,6 +107,46 @@ def main() -> int:
     assert source == cli.SOURCE_MANUAL, source
     print(f"  [ok] 同一个文件按路径传入解析结果一致（来源标记 {source}）")
 
+    print("10) 带音标的词条（从词典 App 复制的真实格式）不再被当成词组")
+    # 这是 owner 实际粘过的样子：斜杠音标紧贴词性，释义用逗号分开
+    DICTIONARY = """\
+1. ambiguous /æmˈbɪgjuəs/adj. 模糊不清的，模棱两可的
+2. arbitrary /ˈɑːbɪtrəri/adj. 随意的，武断的
+3. coherent /kəʊˈhɪərənt/adj. 连贯的，条理清晰的
+4. compensate /ˈkɒmpenseɪt/v. 补偿，弥补
+7. constitute /ˈkɒnstɪtjuːt/v. 构成，组成
+8. controversy /ˈkɒntrəvɜːsi/n. 争论，争议
+9. deteriorate /dɪˈtɪəriəreɪt/v. 恶化，变坏
+10. diminish /dɪˈmɪnɪʃ/v. 减少，降低
+11. eliminate /ɪˈlɪmɪneɪt/v. 消除，除去
+"""
+    got, drops = importer.parse_pasted(DICTIONARY)
+    assert got == [
+        "ambiguous", "arbitrary", "coherent", "compensate", "constitute",
+        "controversy", "deteriorate", "diminish", "eliminate",
+    ], got
+    assert drops == [], [d.describe() for d in drops]
+    print(f"  [ok] 9 个词全解析出来，0 条丢弃（释义里的中文片段不再算丢弃）")
+
+    print("11) 音标的三种写法都剥掉")
+    cases = {
+        "abandon [əˈbændən] n. 放弃": "abandon",
+        "feasible (ˈfiːzəbl) adj. 可行的": "feasible",
+        "naive  naɪˈiːv adj. 天真的": "naive",       # 没有分隔符的裸音标
+        "diminish/dɪˈmɪnɪʃ/v. 减少": "diminish",     # 词与音标之间没空格
+        "coherent /kəʊˈhɪərənt/ adj. 连贯的": "coherent",
+    }
+    for line, expect in cases.items():
+        got, drops = importer.parse_pasted(line)
+        assert got == [expect], (line, got, [d.reason for d in drops])
+    print(f"  [ok] 斜杠 / 方括号 / 圆括号 / 裸音标 / 无空格，五种都能认回单词")
+
+    print("12) 括号里的中文释义与词性必须保留（别把释义一起剥了）")
+    got, drops = importer.parse_pasted("abandon（放弃）\ncoherent（adj. 连贯的）")
+    assert got == ["abandon", "coherent"], got
+    assert drops == [], [d.describe() for d in drops]
+    print("  [ok] （放弃）与（adj. 连贯的）都没造成错误丢弃")
+
     print("\n全部通过")
     return 0
 

@@ -30,6 +30,18 @@ _SEPARATORS = re.compile(r"[,，、;；\t]+")
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _MAX_LEN = 45
 
+# 音标：从词典 App / 网页复制下来的词条几乎都带它，形如
+#   ambiguous /æmˈbɪgjuəs/adj. 模糊不清的
+#   abandon [əˈbændən] v. 放弃
+# 斜杠或方括号里那些字母会被 _WORD 当成"第二个英文单词"，整行就被判成词组丢掉了。
+# 所以先把音标剥掉再找词。常见 IPA 字符（含重音与长音符号）都收在这里。
+_IPA_CHARS = "ɪʊəɜɔɒæʌθðʃʒŋɑɡɛɹɾɐɘɵʉɨʏœːˈˌˑʰʲˠʷ"
+_IPA = re.compile(f"[{_IPA_CHARS}]")
+# 斜杠包起来的音标：/.../（不含换行，长度设上限免得吃掉正常文本里的斜杠）
+_SLASH_PHONETIC = re.compile(r"/[^/\n]{1,40}/")
+# 括号包起来的一段（圆括号、方括号、全角括号都算）
+_BRACKETED = re.compile(r"[\[\(（]([^\]\)）\n]{1,40})[\]\)）]")
+
 # 词性标注，出现在释义里不该被当成目标词（v. n. adj. ...）
 _POS = {
     "v", "vt", "vi", "n", "adj", "adv", "prep", "conj", "pron", "num",
@@ -58,6 +70,32 @@ def _is_word(token: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _strip_phonetic(line: str) -> str:
+    """把音标从一行里剥掉，返回"只剩单词与释义"的文本。
+
+    三种写法都见过：
+    - `/æmˈbɪgjuəs/`：斜杠包起来，最常见；
+    - `[əˈbændən]`、`(əˈbændən)`：方括号或圆括号包起来；
+    - 干脆没有分隔符，`abandon əˈbændən`：最后兜底，删掉含音标字符的整段。
+
+    括号里带中文的（`abandon（放弃）`、`（adj. 模糊的）`）**不动**——那是释义，
+    后面靠"中文不参与取词"和词性表处理，剥掉反而会让释义消失。
+    """
+    line = _SLASH_PHONETIC.sub(" ", line)
+
+    def _drop_bracket(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        if _CJK.search(inner):
+            return match.group(0)          # （放弃）这类是释义，保留
+        if _IPA.search(inner) or not re.search(r"[A-Za-z]", inner):
+            return " "                     # [əˈbændən] 与 [5] 这类是音标/序号，扔掉
+        return match.group(0)              # (v.) / (also: ...) 交给后面的词性规则
+
+    line = _BRACKETED.sub(_drop_bracket, line)
+    # 兜底：没有括号也没有斜杠的音标，按空白切段后整段删掉
+    return " ".join(piece for piece in line.split(" ") if not _IPA.search(piece))
+
+
 def parse_pasted(text: str) -> tuple[list[str], list[Dropped]]:
     """解析粘贴文本，返回 (词表, 被丢掉的条目)。词表保序去重。"""
     words: list[str] = []
@@ -71,6 +109,11 @@ def parse_pasted(text: str) -> tuple[list[str], list[Dropped]]:
         body = _INDEX.sub("", line)
         # 行内的序号（"abandon 2. lasting"）也去掉，只是排版噪音
         body = _INLINE_INDEX.sub(" ", body)
+        # 音标先剥掉，否则斜杠里的字母会被当成"第二个单词"，整行被判成词组
+        body = _strip_phonetic(body)
+
+        words_before = len(words)
+        pending: list[Dropped] = []
 
         # 逗号/顿号/分号分隔，通常一行里塞好几个词
         for segment in (s.strip() for s in _SEPARATORS.split(body)):
@@ -82,33 +125,41 @@ def parse_pasted(text: str) -> tuple[list[str], list[Dropped]]:
 
             if not candidates:
                 if _CJK.search(segment):
-                    dropped.append(Dropped(segment, "只有中文，没有英文单词", lineno))
+                    pending.append(Dropped(segment, "只有中文，没有英文单词", lineno))
                 else:
-                    dropped.append(Dropped(segment, "没解析出英文单词", lineno))
+                    pending.append(Dropped(segment, "没解析出英文单词", lineno))
                 continue
 
             if len(candidates) > 1:
                 # 同一段里出现两个以上英文词，多半是词组（give up / take off）。
                 # 词组暂不支持：checker 与 prompt 都按单词工作，硬塞会变成永远命中不了的词。
-                dropped.append(
+                pending.append(
                     Dropped(segment, f"像词组（{' '.join(candidates)}），暂只支持单个单词", lineno)
                 )
                 continue
 
             ok, why = _is_word(candidates[0])
             if not ok:
-                dropped.append(Dropped(segment, why, lineno))
+                pending.append(Dropped(segment, why, lineno))
                 continue
 
             word = normalize_token(candidates[0])
             if not word:
-                dropped.append(Dropped(segment, "清洗后为空", lineno))
+                pending.append(Dropped(segment, "清洗后为空", lineno))
                 continue
             if word in seen:
-                dropped.append(Dropped(segment, f"重复（前面已收过 {word}）", lineno))
+                pending.append(Dropped(segment, f"重复（前面已收过 {word}）", lineno))
                 continue
             seen.add(word)
             words.append(word)
+
+        # 这一行既然已经收到词了，同行的纯中文片段就是释义（"模糊不清的，模棱两可的"），
+        # 不是"被丢弃的单词"——报出来只会让用户以为漏了一堆词。
+        got_word = len(words) > words_before
+        dropped.extend(
+            d for d in pending
+            if not (got_word and d.reason.startswith("只有中文"))
+        )
 
     return words, dropped
 

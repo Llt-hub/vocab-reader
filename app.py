@@ -247,8 +247,8 @@ def main() -> None:
             "要用的词",
             key="words",
             height=160,
-            placeholder="1. abandon 放弃\nambiguous（adj. 模糊的）\nnaive, lasting; genuine",
-            help="直接粘笔记就行：序号、中文释义、括号、词性标注都会被忽略；"
+            placeholder="1. abandon 放弃\nambiguous（adj. 模糊的）\ncoherent /kəʊˈhɪərənt/adj. 连贯的\nnaive, lasting; genuine",
+            help="直接粘笔记就行：序号、中文释义、括号、词性、音标都会被忽略；"
             "被丢掉的内容会在下面列出来（词组暂不支持）。",
         )
 

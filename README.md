@@ -134,9 +134,10 @@ streamlit run app.py
 # 出文章（零参数，边生成边打印）
 python -m src.cli --words "ambiguous, coherent, empirical"
 
-# 直接粘一段笔记：序号、中文释义、括号、词性标注都会被忽略
+# 直接粘一段笔记：序号、中文释义、括号、词性、音标都会被忽略
 python -m src.cli --words "1. abandon 放弃
 2) ambiguous（adj. 模糊的）
+3. coherent /kəʊˈhɪərənt/adj. 连贯的
 naive, lasting; genuine"
 
 # 从文件读词表，同一套解析
