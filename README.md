@@ -1,0 +1,205 @@
+# vocab-reader
+
+把一批单词变成一篇**可读的英文短文**，并告诉你目标词到底用上了几个、漏了哪些。
+
+背单词的痛点是「这个词我认识，但放在句子里就不认识」。现成的模型直接让写一篇文章，它会挑好写的词写、把难的词绕过去，你拿到的一篇"包含目标词"的文章可能一个词都没覆盖。这个工具做的事就一句话：
+
+> **先保证文章是正常英文，再保证目标词尽量都在里面；漏掉的词如实报出来，并自动补一轮。**
+
+```
+$ python -m src.cli --words "ambiguous, coherent, empirical, feasible, legitimate, compensate"
+
+On my first day in the library, I was naive enough to believe that a single
+afternoon could teach me how to read a research paper...
+
+覆盖率：6/6（100%）
+模式：快速（不开思考）   13.6s   6 轮内完成
+已保存：data/records/20261216-220540.md
+```
+
+---
+
+## 三分钟跑通
+
+只要求 Python 3.10+。**当前命令行部分只有一个第三方依赖**，就是 `requests`。
+
+```bash
+git clone <本仓库地址> vocab-reader
+cd vocab-reader
+
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
+
+pip install requests
+
+# 第一次先不填 key 也能跑：会走内置的离线示例，用来确认环境没问题
+python -m src.cli --words "ambiguous, coherent, empirical, feasible"
+```
+
+看到一篇文章和一行「覆盖率：N/N」就说明装好了。离线示例是固定文本，覆盖率不作数，只是验证链路。
+
+### 接上真实模型
+
+复制模板，填入**任意一家**的 key：
+
+```bash
+# Windows
+copy .streamlit\secrets.example.toml .streamlit\secrets.toml
+# macOS / Linux
+cp .streamlit/secrets.example.toml .streamlit/secrets.toml
+```
+
+打开 `.streamlit/secrets.toml`，只需要动两处：
+
+```toml
+[llm]
+provider = "deepseek"        # 用哪一家
+
+[provider.deepseek]
+api_key = "sk-..."           # 填这里；其它段留空会被自动跳过
+```
+
+再跑同一条命令，`-b` 默认是 `auto`：配了 key 就走真实接口，没配就走离线示例，不会一上来就报错。
+
+`.streamlit/secrets.toml` 已在 `.gitignore` 里，不会被提交。
+
+---
+
+## 费用与耗时
+
+2026-12 实测，20 个词、关思考、含失败补轮的平均值（单价见 `prices.toml`）：
+
+| 模型 | 平均耗时 | 平均花费/篇 | 说明 |
+|---|---|---|---|
+| **DeepSeek Flash** | 12.4s | **0.006 元** | 默认；关思考后约 4 秒 |
+| 硅基流动 DeepSeek-V4-Flash | 15.8s | 0.0024 元 | 第三方中转，见下方「备用通道」 |
+| GLM-5.4 | 19.8s | 0.042 元 | 延迟最稳，质量备胎 |
+| Qwen3.8-Flash | 26.0s | 0.0082 元 | 另一家厂商，故障隔离 |
+
+按 DeepSeek Flash 算：**100 篇 0.6 元，每天 3 篇一年约 6 元。** 完整横评数据在 `docs/06-测试记录.md`。
+
+给 `max_tokens` 调大不会多花钱（按实际用量计费），**给小才会出问题**——截断会让文章写一半就停，看着特别像"模型不行"。模板里默认 8192，别改小。
+
+---
+
+## 两个开关
+
+### 目标词高亮
+
+正文里的目标词会在终端里黄粗显示，落盘文件里是 `**加粗**`。判定和覆盖率用同一套词形规则（`abandon` / `abandoned` / `abandoning` 都算命中），所以「加粗的」永远等于「算命中的」。
+
+纯本地后处理，不额外消耗 token、不增加耗时。不想要就 `--no-highlight`。
+
+### 思考开关：快 4 秒 vs 稳一点
+
+同一个词表，开不开思考相差 2–4 倍时间，覆盖率差别比你想象的小：
+
+| | 20 个词 | 50 个词 |
+|---|---|---|
+| 关思考（默认） | 约 4 秒，实测 4/4 次 100% | 4.8–11.3 秒，**可能停在 86%**（补满 3 轮也不够） |
+| 开思考 | 约 13 秒，100% | 约 25 秒，100% |
+
+所以：**词少（≤20）建议关，词多（≥50）建议开。** 配置里是 `thinking = false`，改 `true` 即长期生效；只想这次换，用 `--think` / `--no-think`。
+
+关思考时漏词不必担心，`--min-coverage`（默认 0.9）会自动补轮：低于 90% 才重写，补到 90% 就停。想一个字都不许漏，填 `1.0`。
+
+---
+
+## 常用命令
+
+```bash
+# 出文章（零参数，边生成边打印）
+python -m src.cli --words "ambiguous, coherent, empirical"
+
+# 直接粘一段笔记：序号、中文释义、括号、词性标注都会被忽略
+python -m src.cli --words "1. abandon 放弃
+2) ambiguous（adj. 模糊的）
+naive, lasting; genuine"
+
+# 从文件读词表，同一套解析
+python -m src.cli --words words.txt
+
+# 指定水平 / 文体
+python -m src.cli --words "..." --level CET4 --genre 叙事
+
+# 等整篇回来再显示（脚本里调用用这个）
+python -m src.cli --words "..." --no-stream
+
+# 临时换一家 / 换模型，不必改文件
+python -m src.cli --words "..." -p qwen -m qwen3.8-flash
+
+# 每个词都必须出现
+python -m src.cli --words "..." --min-coverage 1.0
+```
+
+粘进去的笔记里如果有**词组（give up）**，会被整条丢弃而不是只取 `give`——因为只取一个词会让覆盖率虚高。丢掉的内容会在生成前打到屏幕上，带原因和行号：
+
+```
+注意：2 条没有当成目标词 —— 第 3 行「give up 放弃」：像词组（give up），暂只支持单个单词
+```
+
+生成的文章保存在 `data/records/*.md`，含词表、覆盖率、耗时、花费，可以反复看。
+
+---
+
+## 隐私
+
+- 词表、生成的文章、配置和历史都在**你自己的机器上**（`data/records/`、`.streamlit/secrets.toml`）；
+- `secrets.toml`、`data/records/`、`data/vocab/` 都在 `.gitignore` 里，不会被提交；
+- 唯一的网络请求是**发给你自己配置的那家模型厂商**（DeepSeek / Kimi / 智谱 / 通义等），用来生成文章；没有别的上报、没有中转服务器。
+
+---
+
+## 备用通道：硅基流动
+
+官方平台注册不了（或不想实名）时，可以用第三方中转平台硅基流动，一个 key 通多家模型：
+
+```toml
+[llm]
+provider = "siliconflow"
+```
+
+但要知道它的代价：**同一个请求可能 15 秒也可能 1 分钟**，正文也偏短。它是备用，不是默认。
+
+---
+
+## 目前不做的事
+
+- **词组（give up / take off）**：暂不支持，会明确丢弃并告诉你；
+- **词义、音标、例句**：还没有词库数据（`data/lexicon/lexicon.json` 不存在），所以不显示释义；
+- **间隔重复（SRS）记忆算法**：只预留了结构，不做复习调度；
+- **图形界面**：命令行可用，Streamlit 单页在路线图上。
+
+---
+
+## 目录
+
+```
+src/
+  cli.py            命令行入口：解析参数、串起生成、落盘
+  importer.py       粘贴词表的解析（序号 / 中文释义 / 重复 / 词组丢弃）
+  prompt_builder.py 提示词构造（PROMPT_VERSION 变更时旧记录仍可复现）
+  checker.py        覆盖率校验与词形匹配
+  retry.py          补轮策略：覆盖率不够就带着缺失词重写
+  highlight.py      目标词本地高亮（不消耗 token）
+  pricing.py        按 token 用量折算成元
+  config.py         读 secrets.toml / 环境变量，多 provider 支持
+  llm/              后端适配：openai_compat / demo_static（离线）
+docs/               设计与测试记录（06 里有全部实测数据）
+tests/              step1–step10，每个脚本自带断言，直接 python 跑
+models.toml         横评用的候选模型清单
+prices.toml         单价表（元 / 百万 token）
+```
+
+跑测试（全部离线，不发请求）：
+
+```bash
+python tests/step10_importer.py     # 以及 step1 … step9
+```
+
+## LICENSE
+
+MIT，见 `LICENSE`。
