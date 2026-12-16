@@ -12,12 +12,39 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 import streamlit as st
+from streamlit import runtime
 
 from src import cli, config, highlight, importer, paths
+
+
+def _relaunch_in_streamlit() -> None:
+    """裸跑时（`python app.py`，PyCharm 的「运行当前文件」就是这样）自动改用 streamlit 起服务。
+
+    不这么做的话，脚本会在没有脚本运行上下文的环境里执行一遍：页面一个都不渲染，
+    控制台刷一屏 `missing ScriptRunContext!`，退出码还是 0——看起来像"运行成功但没界面"，
+    很容易被误判成代码坏了。
+    """
+    if runtime.exists() or os.environ.get("VOCAB_READER_NO_RELAUNCH"):
+        return
+    here = Path(__file__).resolve()
+    print("检测到直接运行 python app.py：正在用 `streamlit run` 启动，浏览器稍后自动打开…")
+    print("（下次也可以直接在终端执行：streamlit run app.py）")
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "streamlit", "run", str(here)],
+            cwd=str(here.parent),
+            check=False,
+        )
+    except KeyboardInterrupt:  # Ctrl+C 关服务属于正常退出
+        pass
+    raise SystemExit(0)
 
 LEVEL_OPTIONS = {
     "不设水平（只看文章是否合理）": "AUTO",
@@ -282,4 +309,5 @@ def main() -> None:
         _history_tab()
 
 
+_relaunch_in_streamlit()
 main()
