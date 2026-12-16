@@ -16,8 +16,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import candidates, checker, config, highlight, paths, pricing, prompt_builder, retry, sweep
-from .lexicon import normalize_token
+from . import candidates, checker, config, highlight, importer, paths, pricing, prompt_builder, retry, sweep
 from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError, OpenAICompatBackend
 from .models import (
     SOURCE_MANUAL,
@@ -26,9 +25,6 @@ from .models import (
     GenRecord,
     VocabPack,
 )
-
-SPLIT = re.compile(r"[,\n;，、\s]+")
-
 
 class CliError(Exception):
     """面向用户的错误：message 是结论，next_action 是下一步做什么。"""
@@ -42,23 +38,30 @@ class CliError(Exception):
         return f"{self.message} {self.next_action}".strip()
 
 
-def parse_words(spec: str) -> tuple[list[str], str]:
-    """逗号/空格/换行分隔，或一个已存在的文件路径。返回 (词表, 来源)。"""
+def parse_words(spec: str, *, on_dropped=None) -> tuple[list[str], str]:
+    """指令行/文件里的词表 → (词表, 来源)。
+
+    解析交给 importer：序号、中文释义、括号、词性标注、大小写、一行多个词、重复，
+    它都认。**被丢掉的东西通过 on_dropped 交出来**，由调用方决定怎么展示；
+    没有回调时就不打扰（内部预解析走这条路）。
+    """
     path = Path(spec)
     source = SOURCE_PASTE
     if path.is_file():
         spec = path.read_text(encoding="utf-8", errors="replace")
         source = SOURCE_MANUAL
 
-    words: list[str] = []
-    seen: set[str] = set()
-    for raw in SPLIT.split(spec):
-        word = normalize_token(raw)
-        if word and word not in seen:
-            seen.add(word)
-            words.append(word)
+    words, dropped = importer.parse_pasted(spec)
+    if on_dropped and dropped:
+        on_dropped(dropped)
     if not words:
-        raise CliError("没有解析出任何单词。用法：--words naive,lasting,genuine")
+        hint = importer.describe_dropped(dropped)
+        raise CliError(
+            "没有解析出任何单词。"
+            + (f" 丢弃原因：{hint}" if hint else ""),
+            "用法：--words naive,lasting,genuine 或 --words 词表.txt；"
+            "粘贴的笔记里每行一个词即可，序号与中文释义会被自动忽略。",
+        )
     return words, source
 
 
@@ -204,11 +207,12 @@ def run(
     model: str = "",
     think: bool | None = None,
     min_coverage: float | None = None,
+    on_dropped=None,
     on_delta=None,
     on_round=None,
 ) -> tuple[GenRecord, Path, str]:
     now = datetime.now()
-    words, source = parse_words(words_spec)
+    words, source = parse_words(words_spec, on_dropped=on_dropped)
     pack = make_pack(words, source, date=now.strftime("%Y-%m-%d"))
 
     try:
@@ -278,11 +282,12 @@ def run_sweep(
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
     models_file: Path | None = None,
     records_dir: Path | None = None,
+    on_dropped=None,
 ) -> Path:
     """按 models.toml 的清单把同一批词跑一遍，结果写进 data/records/sweep-*.md。"""
     if repeats < 1:
         raise CliError("--repeats 至少为 1。")
-    words, source = parse_words(words_spec)
+    words, source = parse_words(words_spec, on_dropped=on_dropped)
     pack = make_pack(words, source, date=datetime.now().strftime("%Y-%m-%d"))
     try:
         params = GenParams(level=level, genre=genre)
@@ -404,6 +409,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    def show_dropped(dropped) -> None:
+        print(
+            f"注意：{len(dropped)} 条没有当成目标词 —— {importer.describe_dropped(dropped)}",
+            file=sys.stderr,
+        )
+
     if args.sweep:
         try:
             path = run_sweep(
@@ -413,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
                 repeats=args.repeats,
                 max_attempts=args.max_attempts,
                 models_file=args.models_file,
+                on_dropped=show_dropped,
             )
         except CliError as exc:
             print(f"出错了：{exc}", file=sys.stderr)
@@ -458,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
             think=args.think,
             min_coverage=args.min_coverage,
+            on_dropped=show_dropped,
             on_delta=None if args.no_stream else on_delta,
             on_round=None if args.no_stream else on_round,
         )

@@ -1,0 +1,115 @@
+"""阶段 1 第 10 步验收：粘贴词表解析（importer）。
+
+验收口径不是"能跑通"，而是**丢掉的东西能说出来**：每条不要的内容都要带原因与行号，
+不做静默过滤。用例直接照着真实笔记的脏样子写。
+
+全部离线，不发请求。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src import cli, importer
+
+# 一份混合了各种写法的真实笔记（序号 / 中文释义 / 括号 / 词性 / 大小写 / 重复 / 词组 / 中文行）
+NOTE = """\
+词汇积累 2026-12-16
+1. abandon 放弃
+2) ABANDON
+3、ambiguous（adj. 模糊的）
+4. compensate - v. 补偿
+5）coherent adj. 连贯的
+give up 放弃
+实证的 empirical
+naive, lasting; genuine
+7. feasible	可行的
+8. 这一步只有中文
+9. aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+10. Ambiguous
+"""
+
+
+def main() -> int:
+    print("1) 真实笔记：各种写法都能认出来")
+    words, dropped = importer.parse_pasted(NOTE)
+    assert words == [
+        "abandon", "ambiguous", "compensate", "coherent",
+        "empirical", "naive", "lasting", "genuine", "feasible",
+    ], words
+    print(f"  [ok] 解析出 {len(words)} 个词：{', '.join(words)}")
+
+    print("2) 丢掉的东西必须带原因")
+    reasons = {d.raw: d.reason for d in dropped}
+    assert "重复" in reasons["ABANDON"], reasons
+    assert "词组" in reasons["give up 放弃"], reasons
+    assert "只有中文" in reasons["这一步只有中文"], reasons
+    assert "太长" in reasons[[k for k in reasons if k.startswith("aaaa")][0]], reasons
+    assert "重复" in reasons["Ambiguous"], reasons
+    print(f"  [ok] {len(dropped)} 条被丢，且都说了为什么")
+    for d in dropped:
+        print(f"       {d.describe()}")
+
+    print("3) 一行多个词：逗号 / 顿号 / 分号 / 制表符")
+    many, none = importer.parse_pasted("naive, lasting、genuine；feasible\tcoherent")
+    assert many == ["naive", "lasting", "genuine", "feasible", "coherent"], many
+    assert none == [], none
+    print(f"  [ok] 五个词一行也能拆开，且没有任何丢弃 → {many}")
+
+    print("4) 词性标注不会被当成目标词")
+    for line in ("abandon v. 放弃", "abandon vt. 放弃", "abandon - v 放弃", "ambiguous adj 模糊"):
+        got, _d = importer.parse_pasted(line)
+        assert got == [line.split()[0].lower()], (line, got)
+    print("  [ok] v./vt./adj 都被识别为释义的一部分，不计入词表")
+
+    print("5) 三种序号前缀都去掉")
+    for line in ("1. naive", "(2) naive", "（3）naive", "4、naive", "[5] naive"):
+        got, _d = importer.parse_pasted(line)
+        assert got == ["naive"], (line, got)
+    print("  [ok] 1. / (2) / （3） / 4、 / [5] 全部去掉")
+
+    print("6) 词组明确拒绝，而不是只取第一个词")
+    got, dropped = importer.parse_pasted("take off 起飞")
+    assert got == [], got
+    assert len(dropped) == 1 and "词组" in dropped[0].reason
+    print(f"  [ok] take off → 整条丢弃并说明：{dropped[0].reason}")
+
+    print("7) 空输入不抛异常，交给上层报错")
+    assert importer.parse_pasted("") == ([], [])
+    assert importer.parse_pasted("\n\n  \n") == ([], [])
+    try:
+        cli.parse_words("")
+    except cli.CliError as exc:
+        assert "没有解析出任何单词" in str(exc)
+        print(f"  [ok] 空输入由 cli 报错：{exc.message}")
+    else:
+        raise AssertionError("空输入应当报 CliError")
+
+    print("8) CLI 接线：丢弃清单会交到调用方手上，并且顺序与去重都对")
+    seen: list = []
+    words, source = cli.parse_words("1. naive\nnaive\n2. lasting", on_dropped=seen.extend)
+    assert words == ["naive", "lasting"], words
+    assert len(seen) == 1 and "重复" in seen[0].reason, seen
+    assert source == cli.SOURCE_PASTE, source
+    print(f"  [ok] 词表 {words}；重复那条通过回调交出：{seen[0].describe()}")
+
+    print("9) 文件输入与命令行输入走同一条解析")
+    tmp = Path(__file__).resolve().parent / ".tmp_records"
+    tmp.mkdir(exist_ok=True)
+    path = tmp / "words_note.txt"
+    path.write_text(NOTE, encoding="utf-8")
+    from_file, source = cli.parse_words(str(path))
+    from_text, _ = cli.parse_words(NOTE)
+    assert from_file == from_text
+    assert source == cli.SOURCE_MANUAL, source
+    print(f"  [ok] 同一个文件按路径传入解析结果一致（来源标记 {source}）")
+
+    print("\n全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
