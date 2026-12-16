@@ -72,10 +72,10 @@ def generate(
             "missed": list(report.miss),
             "finish_reason": result.finish_reason,
             "truncated": result.truncated,
+            "usage": dict(result.usage),
         }
     ]
     attempts = 1
-
     while report.rate < params.min_coverage and report.miss and attempts < max_attempts:
         attempts += 1
         result = _chat(
@@ -95,6 +95,7 @@ def generate(
                 "missed": list(report.miss),
                 "finish_reason": result.finish_reason,
                 "truncated": result.truncated,
+                "usage": dict(result.usage),
             }
         )
 

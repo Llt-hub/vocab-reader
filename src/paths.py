@@ -19,6 +19,9 @@ LOG_DIR = ROOT / "log"
 SECRETS_FILE = ROOT / ".streamlit" / "secrets.toml"
 SECRETS_EXAMPLE_FILE = ROOT / ".streamlit" / "secrets.example.toml"
 
+# 横评用的模型候选清单。只放模型标识，不放密钥；密钥统一在 secrets.toml 或环境变量里
+MODELS_FILE = ROOT / "models.toml"
+
 
 def ensure_dirs() -> None:
     for d in (DATA_DIR, LEXICON_DIR, VOCAB_DIR, RECORDS_DIR, EXAMPLES_DIR, LOG_DIR):

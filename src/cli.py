@@ -2,6 +2,7 @@
 
     python -m src.cli --words naive,lasting,genuine --level AUTO --genre 说明
     python -m src.cli --words words.txt
+    python -m src.cli --words "..." --sweep --repeats 2   # 按 models.toml 横评多个模型
 
 默认走 demo_static（离线示例，不发请求）；配好密钥后加 --backend openai_compat 走真实接口。
 """
@@ -14,7 +15,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import checker, config, paths, prompt_builder, retry
+from . import candidates, checker, config, paths, prompt_builder, retry, sweep
 from .lexicon import normalize_token
 from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError, OpenAICompatBackend
 from .models import (
@@ -191,6 +192,59 @@ def run(
     return record, path, note
 
 
+def run_sweep(
+    words_spec: str,
+    *,
+    level: str = "AUTO",
+    genre: str = "说明",
+    repeats: int = 1,
+    max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
+    models_file: Path | None = None,
+    records_dir: Path | None = None,
+) -> Path:
+    """按 models.toml 的清单把同一批词跑一遍，结果写进 data/records/sweep-*.md。"""
+    if repeats < 1:
+        raise CliError("--repeats 至少为 1。")
+    words, source = parse_words(words_spec)
+    pack = make_pack(words, source, date=datetime.now().strftime("%Y-%m-%d"))
+    try:
+        params = GenParams(level=level, genre=genre)
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
+
+    try:
+        specs = candidates.load_candidates(models_file)
+    except candidates.CandidateError as exc:
+        raise CliError(str(exc)) from exc
+
+    # 横评一定走真实接口：清单只有模型名，没有离线替代品
+    try:
+        cfg = config.load_config()
+        cfg.backend = config.BACKEND_OPENAI
+        config.validate(cfg)
+    except config.ConfigError as exc:
+        raise CliError(
+            f"横评需要先配好 [llm]（base_url / model / api_key）：{exc}"
+        ) from exc
+
+    def report(row: sweep.SweepRow) -> None:
+        if row.ok:
+            print(
+                f"  {row.label} #{row.repeat}：首轮 {row.first_rate:.0%} → 最终 "
+                f"{row.final_rate:.0%}，{row.attempts} 轮，{row.seconds:.1f}s"
+            )
+        else:
+            print(f"  {row.label} #{row.repeat}：失败 —— {row.error}")
+
+    print(f"按 {models_file or paths.MODELS_FILE} 跑 {len(specs)} 个模型 × {repeats} 次")
+    rows = sweep.run(
+        pack, params, specs, cfg, repeats=repeats, max_attempts=max_attempts, on_row=report
+    )
+
+    text = sweep.render_markdown(rows, words=pack.words, params=params)
+    return save_markdown(text, records_dir=records_dir)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m src.cli",
@@ -208,11 +262,38 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-attempts", "-a", type=int, default=retry.DEFAULT_MAX_ATTEMPTS,
         help=f"最多生成几轮（含首次），默认 {retry.DEFAULT_MAX_ATTEMPTS}",
     )
+    p.add_argument(
+        "--sweep", action="store_true",
+        help="横评模式：按 models.toml 的清单把同一批词在各模型上各跑一遍",
+    )
+    p.add_argument("--repeats", type=int, default=1, help="横评时每个模型重复几次，默认 1")
+    p.add_argument(
+        "--models-file", type=Path, default=None,
+        help=f"候选清单路径，默认 {paths.MODELS_FILE.name}",
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.sweep:
+        try:
+            path = run_sweep(
+                args.words,
+                level=args.level,
+                genre=args.genre,
+                repeats=args.repeats,
+                max_attempts=args.max_attempts,
+                models_file=args.models_file,
+            )
+        except CliError as exc:
+            print(f"出错了：{exc}", file=sys.stderr)
+            return 2
+        print(f"\n横评记录已保存：{path}")
+        print("注意：覆盖率只能证明词都用上了，读起来自不自然要你自己读几篇。")
+        return 0
+
     try:
         record, path, note = run(
             args.words,
