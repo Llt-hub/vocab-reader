@@ -237,6 +237,10 @@ def run(
     try:
         # 离线示例没有流式可言，仍然一次性返回，随后由 main 整段打印
         live = backend.name != config.BACKEND_DEMO
+        if not live:
+            # 示例文本是固定的，重试只会重复同一段话，还会让人误以为模型在努力。
+            # 覆盖率在 demo 下必然偏低（文本与词表无关），一次就够，告诉用户别当真。
+            max_attempts = 1
         outcome = generate(
             pack,
             params,
@@ -266,7 +270,8 @@ def run(
         model=outcome.model,
         backend=outcome.backend,
         truncated_rounds=outcome.truncated_rounds,
-        mode=config.thinking_label(cfg),
+        # 离线示例不经过模型，「思考档位」对它没有意义，留空
+        mode="" if backend.name == config.BACKEND_DEMO else config.thinking_label(cfg),
     )
     text = render_markdown(record, note=note, history=outcome.history)
     path = save_markdown(text, records_dir=records_dir)
@@ -491,7 +496,11 @@ def main(argv: list[str] | None = None) -> int:
         print()
     print("—" * 40)
     print(f"来源：{note}")
-    print(f"模式：{record.mode}")
+    if record.backend == config.BACKEND_DEMO:
+        print("注意：这是内置示例文本，与你的词表无关，所以覆盖率不作数；")
+        print("      在 .streamlit/secrets.toml 填一家 api_key 后才会按你的词真的写。")
+    else:
+        print(f"模式：{record.mode}")
     print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
     print(f"缺失词：{'、'.join(record.missed) if record.missed else '无'}")
     print(f"生成轮数：{record.attempts}")

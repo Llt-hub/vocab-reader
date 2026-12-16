@@ -39,7 +39,7 @@ pip install requests
 python -m src.cli --words "ambiguous, coherent, empirical, feasible"
 ```
 
-看到一篇文章和一行「覆盖率：N/N」就说明装好了。离线示例是固定文本，覆盖率不作数，只是验证链路。
+看到一段文章，末尾有「来源：离线示例，非本次生成 / 注意：覆盖率不作数」，就说明装好了。示例是固定文本、与你的词表无关，只用来验证链路；填了 key 才会真的按你的词写。
 
 ### 接上真实模型
 
