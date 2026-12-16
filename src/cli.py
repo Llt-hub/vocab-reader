@@ -30,7 +30,15 @@ SPLIT = re.compile(r"[,\n;，、\s]+")
 
 
 class CliError(Exception):
-    pass
+    """面向用户的错误：message 是结论，next_action 是下一步做什么。"""
+
+    def __init__(self, message: str, next_action: str = "") -> None:
+        super().__init__(message)
+        self.message = message
+        self.next_action = next_action
+
+    def __str__(self) -> str:
+        return f"{self.message} {self.next_action}".strip()
 
 
 def parse_words(spec: str) -> tuple[list[str], str]:
@@ -67,14 +75,37 @@ def build_backend(name: str, cfg: config.LLMConfig) -> LLMBackend:
     )
 
 
-def resolve_config(name: str) -> config.LLMConfig:
-    """demo_static 不需要配置；其余后端在这里就把配置错误暴露出来，不等到生成时。"""
+def resolve_config(name: str, *, provider: str = "", model: str = "") -> config.LLMConfig:
+    """demo_static 不需要配置；其余后端在这里就把配置错误暴露出来，不等到生成时。
+
+    provider / model 是命令行覆盖项：secrets.toml 里配了多家 key 之后，换一家只是换个名字。
+    """
     if name == config.BACKEND_DEMO:
         return config.LLMConfig(backend=config.BACKEND_DEMO)
     try:
-        cfg = config.load_config()
+        # provider / model 会覆盖这两项，所以先不因为空值拒绝，覆盖之后再完整校验一次
+        cfg = config.load_config(
+            require_model=not model, require_transport=not provider
+        )
         # 命令行显式指定了后端，就覆盖文件里的默认值，避免两处打架；覆盖后重新校验一遍
         cfg.backend = name
+        if provider:
+            providers = config.load_providers()
+            picked = providers.get(provider)
+            if picked is None:
+                known = "、".join(sorted(providers)) or "（一家都没配）"
+                raise config.ConfigError(
+                    f"没有名为 {provider!r} 的 provider。已配的有：{known}",
+                    f"在 secrets.toml 加一段 [provider.{provider}]，填 base_url 与 api_key。",
+                )
+            cfg.base_url = picked.base_url
+            cfg.api_key = picked.api_key
+            if picked.max_tokens is not None:
+                cfg.max_tokens = picked.max_tokens
+            if picked.temperature is not None:
+                cfg.temperature = picked.temperature
+        if model:
+            cfg.model = model
         return config.validate(cfg)
     except config.ConfigError as exc:
         raise CliError(f"配置有问题：{exc}") from exc
@@ -146,6 +177,8 @@ def run(
     backend_name: str = config.BACKEND_DEMO,
     records_dir: Path | None = None,
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
+    provider: str = "",
+    model: str = "",
 ) -> tuple[GenRecord, Path, str]:
     now = datetime.now()
     words, source = parse_words(words_spec)
@@ -156,7 +189,7 @@ def run(
     except ValueError as exc:
         raise CliError(str(exc)) from exc
 
-    cfg = resolve_config(backend_name)
+    cfg = resolve_config(backend_name, provider=provider, model=model)
     backend = build_backend(backend_name, cfg)
 
     diagnosis = backend.probe()
@@ -219,14 +252,18 @@ def run_sweep(
 
     # 横评一定走真实接口：清单只有模型名，没有离线替代品
     # model 这里不要求填：模型名来自 models.toml，secrets 里那一行在横评时是多余的
+    # base_url/api_key 也不强制要求：用了 provider 的候选自带地址与密钥，全都不用 [llm] 也能跑
     try:
-        cfg = config.load_config(require_model=False)
+        cfg = config.load_config(require_model=False, require_transport=False)
         cfg.backend = config.BACKEND_OPENAI
-        config.validate(cfg, require_model=False)
+        providers = config.load_providers()
+        if not providers and not cfg.base_url:
+            raise config.ConfigError(
+                "既没有 [llm].base_url，也没有任何 [provider.名字] 段。",
+                "至少配一家：在 secrets.toml 写 [provider.deepseek] 后跟 base_url 与 api_key。",
+            )
     except config.ConfigError as exc:
-        raise CliError(
-            f"横评需要先配好 [llm] 里的 base_url 与 api_key（model 可留空）：{exc}"
-        ) from exc
+        raise CliError(f"横评的配置还不完整：{exc}") from exc
 
     def report(row: sweep.SweepRow) -> None:
         if row.ok:
@@ -237,9 +274,24 @@ def run_sweep(
         else:
             print(f"  {row.label} #{row.repeat}：失败 —— {row.error}")
 
-    print(f"按 {models_file or paths.MODELS_FILE} 跑 {len(specs)} 个模型 × {repeats} 次")
+    # 清单里引用了没配置的 provider，直接跳过：不为一条缺 key 的候选去发请求
+    usable = []
+    for spec in specs:
+        if spec.provider and spec.provider not in providers:
+            known = "、".join(sorted(providers)) or "（一家都没配）"
+            print(f"  跳过 {spec.label}：没有配置 [provider.{spec.provider}]（已配：{known}）")
+            continue
+        usable.append(spec)
+    if not usable:
+        raise CliError(
+            "清单里的候选全都没有可用的 provider。",
+            "在 secrets.toml 里补 [provider.名字] 段，或把候选的 provider 字段改成已配的那家。",
+        )
+
+    print(f"按 {models_file or paths.MODELS_FILE} 跑 {len(usable)} 个模型 × {repeats} 次")
     rows = sweep.run(
-        pack, params, specs, cfg, repeats=repeats, max_attempts=max_attempts, on_row=report
+        pack, params, usable, cfg, providers=providers,
+        repeats=repeats, max_attempts=max_attempts, on_row=report
     )
 
     text = sweep.render_markdown(rows, words=pack.words, params=params)
@@ -263,6 +315,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-attempts", "-a", type=int, default=retry.DEFAULT_MAX_ATTEMPTS,
         help=f"最多生成几轮（含首次），默认 {retry.DEFAULT_MAX_ATTEMPTS}",
     )
+    p.add_argument(
+        "--provider", "-p", default="",
+        help="用 secrets.toml 里 [provider.名字] 那一家的地址与密钥（不填则用 [llm] 的）",
+    )
+    p.add_argument("--model", "-m", default="", help="临时指定模型标识，覆盖配置里的 model")
     p.add_argument(
         "--sweep", action="store_true",
         help="横评模式：按 models.toml 的清单把同一批词在各模型上各跑一遍",
@@ -302,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
             genre=args.genre,
             backend_name=args.backend,
             max_attempts=args.max_attempts,
+            provider=args.provider,
+            model=args.model,
         )
     except CliError as exc:
         print(f"出错了：{exc}", file=sys.stderr)

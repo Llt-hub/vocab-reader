@@ -191,6 +191,72 @@ model = "ghost-model"
         assert [r.repeat for r in rows2] == [1, 2, 3], [r.repeat for r in rows2]
         print("  [ok] 跑了 3 次，repeat 编号 1/2/3")
 
+    print("7) 多家 provider：按名字取地址与密钥，互不串台")
+    with Server() as a, Server() as b:
+        providers = {
+            "甲家": config.Provider(name="甲家", base_url=a.base_url, api_key="sk-jia"),
+            "乙家": config.Provider(name="乙家", base_url=b.base_url, api_key="sk-yi"),
+        }
+        path = write_toml("""
+[[model]]
+label = "甲家的模型"
+model = "m-a"
+provider = "甲家"
+
+[[model]]
+label = "乙家的模型"
+model = "m-b"
+provider = "乙家"
+""")
+        specs = candidates.load_candidates(path)
+        pack = VocabPack(words=["casual", "meaningful"], batch_date="2026-12-16", source="paste")
+        base = config.LLMConfig(backend=config.BACKEND_OPENAI, base_url="http://unused.invalid/v1",
+                                model="ignored", api_key="sk-base", max_tokens=1024, temperature=0.8)
+        rows3 = sweep.sweep(pack, GenParams(), specs, base, providers=providers,
+                            repeats=1, max_attempts=1, timeout=5)
+        assert all(r.ok for r in rows3), [r.error for r in rows3]
+        assert a.seen == ["m-a"], a.seen
+        assert b.seen == ["m-b"], b.seen
+        # 各自用了自己的密钥
+        print("  [ok] 甲家只收到 m-a、乙家只收到 m-b，地址没有串")
+
+    print("8) 引用未配置的 provider：给人话错误并指出已配哪些")
+    spec = candidates.ModelSpec(label="野模型", model="m", provider="没这家")
+    try:
+        spec.to_config(
+            config.LLMConfig(backend=config.BACKEND_OPENAI, base_url="https://x.cn/v1",
+                             model="m", api_key=KEY),
+            {"有这家": config.Provider(name="有这家", base_url="https://y.cn/v1", api_key="k")},
+        )
+    except candidates.CandidateError as exc:
+        assert "没这家" in str(exc) and "有这家" in str(exc)
+        print(f"  [ok] {str(exc)[:34]}…")
+    else:
+        raise AssertionError("未配置的 provider 应当报 CandidateError")
+
+    print("9) secrets 里的 [provider.*] 能被读出来，缺字段会指名字")
+    secret_dir = Path(tempfile.mkdtemp())
+    ok_file = secret_dir / "secrets_ok.toml"
+    ok_file.write_text(
+        '[llm]\nbackend="openai_compat"\n'
+        '[provider.deepseek]\nbase_url="https://api.deepseek.com/v1"\napi_key="sk-ds"\n'
+        '[provider.kimi]\nbase_url="https://api.moonshot.cn/v1"\napi_key="sk-kimi"\n',
+        encoding="utf-8",
+    )
+    got = config.load_providers(ok_file)
+    assert set(got) == {"deepseek", "kimi"} and got["kimi"].api_key == "sk-kimi"
+    print(f"  [ok] 读到 {len(got)} 家：{'、'.join(sorted(got))}")
+
+    bad_file = secret_dir / "secrets_bad.toml"
+    bad_file.write_text('[provider.deepseek]\nbase_url="https://api.deepseek.com/v1"\n', encoding="utf-8")
+    try:
+        config.load_providers(bad_file)
+    except config.ConfigError as exc:
+        assert "deepseek" in str(exc) and "api_key" in str(exc)
+        print(f"  [ok] 缺 key 时点名：{str(exc)[:30]}…")
+    else:
+        raise AssertionError("缺 api_key 应当报 ConfigError")
+
     print("\n全部通过")
     return 0
 

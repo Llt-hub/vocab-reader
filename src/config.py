@@ -57,6 +57,64 @@ class LLMConfig:
         return f"{self.backend} | {self.model or '(未指定模型)'}"
 
 
+@dataclass(slots=True)
+class Provider:
+    """一家服务商的地址与密钥。可以在 secrets.toml 里配多家，调用时按名字选。"""
+
+    name: str
+    base_url: str = ""
+    api_key: str = ""
+    max_tokens: int | None = None
+    temperature: float | None = None
+
+
+def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
+    """读 secrets.toml 里的 [provider.<名字>] 段。没配任何一家时返回空字典，不影响老配置。"""
+    path = secrets_path or paths.SECRETS_FILE
+    data = _read_toml(path)
+    raw = data.get("provider", {}) if isinstance(data, dict) else {}
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            "[provider] 段写错了。",
+            "写法是每家一个 [provider.名字] 段落，里面放 base_url 与 api_key。",
+        )
+
+    providers: dict[str, Provider] = {}
+    for name, section in raw.items():
+        if not isinstance(section, dict):
+            raise ConfigError(
+                f"[provider.{name}] 应当是一组键值。",
+                f"写法：\n[provider.{name}]\nbase_url = \"https://...\"\napi_key = \"sk-...\"",
+            )
+        item = Provider(
+            name=name,
+            base_url=str(section.get("base_url", "")).strip(),
+            api_key=str(section.get("api_key", "")).strip(),
+        )
+        if not item.base_url:
+            raise ConfigError(
+                f"[provider.{name}] 缺 base_url。",
+                "填这家服务商的接口地址，大多数以 /v1 结尾。",
+            )
+        if not item.api_key:
+            raise ConfigError(
+                f"[provider.{name}] 缺 api_key。",
+                "把这家服务商的密钥填进去；不想用了就整段删掉，别留空壳。",
+            )
+        for attr, cast in (("max_tokens", int), ("temperature", float)):
+            value = section.get(attr)
+            if value is None or value == "":
+                continue
+            try:
+                setattr(item, attr, cast(value))
+            except (TypeError, ValueError):
+                raise ConfigError(
+                    f"[provider.{name}] 的 {attr} 必须是数字。", f"当前值：{value!r}"
+                ) from None
+        providers[name] = item
+    return providers
+
+
 def _read_toml(path: Path) -> dict:
     if not path.exists():
         return {}
@@ -70,7 +128,12 @@ def _read_toml(path: Path) -> dict:
         ) from exc
 
 
-def load_config(secrets_path: Path | None = None, *, require_model: bool = True) -> LLMConfig:
+def load_config(
+    secrets_path: Path | None = None,
+    *,
+    require_model: bool = True,
+    require_transport: bool = True,
+) -> LLMConfig:
     path = secrets_path or paths.SECRETS_FILE
     data = _read_toml(path)
     section = data.get("llm", {}) if isinstance(data, dict) else {}
@@ -106,10 +169,14 @@ def load_config(secrets_path: Path | None = None, *, require_model: bool = True)
                 f"{key} 必须是数字。", f"当前值：{raw!r}"
             ) from None
 
-    return validate(cfg, require_model=require_model)
+    return validate(cfg, require_model=require_model, require_transport=require_transport)
 
 
-def validate(cfg: LLMConfig, *, require_model: bool = True) -> LLMConfig:
+def validate(
+    cfg: LLMConfig, *, require_model: bool = True, require_transport: bool = True
+) -> LLMConfig:
+    """require_transport=False 时先不要求 base_url/api_key——它们的值可能来自
+    别处（如 [provider.名字]）之后再填进来，用 provider 覆盖前不该先因为空值拒绝。"""
     if cfg.backend not in BACKENDS:
         raise ConfigError(
             f"不认识的 backend：{cfg.backend!r}",
@@ -122,12 +189,12 @@ def validate(cfg: LLMConfig, *, require_model: bool = True) -> LLMConfig:
     if cfg.backend == BACKEND_OLLAMA and not cfg.base_url:
         cfg.base_url = DEFAULT_BASE_URLS[BACKEND_OLLAMA]
 
-    if not cfg.base_url:
+    if require_transport and not cfg.base_url:
         raise ConfigError(
             "还没有配置 base_url（大模型服务的接口地址）。",
             "例如 https://api.deepseek.com/v1；注意大多数服务需要带 /v1。",
         )
-    if not cfg.base_url.startswith(("http://", "https://")):
+    if cfg.base_url and not cfg.base_url.startswith(("http://", "https://")):
         raise ConfigError(
             f"base_url 必须带 http:// 或 https:// 开头，当前是 {cfg.base_url!r}。",
             "检查是否漏了协议头，或误把密钥粘到了这一项。",
@@ -141,7 +208,7 @@ def validate(cfg: LLMConfig, *, require_model: bool = True) -> LLMConfig:
     if require_model and not cfg.model:
         raise ConfigError("还没有填 model（模型名）。", "填服务商文档里的模型标识，例如 deepseek-chat。")
 
-    if cfg.needs_key:
+    if require_transport and cfg.needs_key:
         if not cfg.api_key:
             raise ConfigError("还没有填 api_key。", "在服务商控制台创建 API Key 后粘贴到这里。")
         if cfg.api_key != cfg.api_key.strip() or "\n" in cfg.api_key or " " in cfg.api_key:

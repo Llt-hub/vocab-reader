@@ -21,24 +21,44 @@ class ModelSpec:
     max_tokens: int | None = None
     temperature: float | None = None
     note: str = ""
+    # 对应 secrets.toml 里 [provider.<名字>]；不填则用 [llm] 那一份
+    provider: str = ""
 
     @property
     def key(self) -> str:
         """报告里用作行标识：优先 label，其次 model。"""
         return self.label or self.model
 
-    def to_config(self, base: config.LLMConfig) -> config.LLMConfig:
-        """在基础配置上叠加本候选的覆盖项，再走一遍校验。"""
+    def to_config(
+        self, base: config.LLMConfig, providers: dict[str, config.Provider] | None = None
+    ) -> config.LLMConfig:
+        """在基础配置上叠加本候选的覆盖项；指定了 provider 就用那家的地址与密钥。"""
+        providers = providers or {}
+        base_url, api_key = base.base_url, base.api_key
+        if self.provider:
+            provider = providers.get(self.provider)
+            if provider is None:
+                known = "、".join(sorted(providers)) or "（一家都没配）"
+                raise CandidateError(
+                    f"候选 {self.label!r} 指定了 provider = {self.provider!r}，"
+                    f"但 secrets.toml 里没有这一家。已配的有：{known}",
+                    f"在 secrets.toml 加一段 [provider.{self.provider}]，"
+                    "或把这条候选的 provider 改掉/删掉。",
+                )
+            base_url, api_key = provider.base_url, provider.api_key
+
         cfg = config.LLMConfig(
             backend=base.backend,
-            base_url=self.base_url or base.base_url,
+            base_url=self.base_url or base_url,
             model=self.model or base.model,
-            api_key=base.api_key,
+            api_key=api_key,
             timeout=base.timeout,
-            max_tokens=base.max_tokens if self.max_tokens is None else self.max_tokens,
-            temperature=base.temperature if self.temperature is None else self.temperature,
+            max_tokens=self.max_tokens if self.max_tokens is not None else base.max_tokens,
+            temperature=(
+                self.temperature if self.temperature is not None else base.temperature
+            ),
         )
-        return config.validate(cfg)
+        return config.validate(cfg, require_model=False)
 
 
 class CandidateError(Exception):
@@ -80,6 +100,7 @@ def load_candidates(path: Path | None = None) -> list[ModelSpec]:
             model=str(item.get("model", "")).strip(),
             base_url=str(item.get("base_url", "")).strip(),
             note=str(item.get("note", "")).strip(),
+            provider=str(item.get("provider", "")).strip(),
         )
         if not spec.model:
             raise CandidateError(

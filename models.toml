@@ -1,54 +1,56 @@
-# 模型候选清单 —— 横评时跑哪些模型，改这里，不用改代码。
+# 模型候选清单 —— 横评跑哪些模型，改这里，不用改代码。
 #
-# 密钥不放这个文件：统一在 .streamlit/secrets.toml 的 [llm] 里（或用环境变量）。
-# base_url 也建议统一写在 secrets.toml（同一个平台一个 key 就能测多个模型）。
-# 每一行可覆盖的字段：base_url / max_tokens / temperature，留空则继承 secrets.toml。
+# 密钥不放这个文件：按 provider 名字去 .streamlit/secrets.toml 的 [provider.名字] 找。
+# 也可以完全不写 provider：那样就用 secrets.toml 里 [llm] 那一家（单一服务商时最省事）。
 #
-# 跑法：
-#   python -m src.cli --words "..." --sweep --repeats 2
+# 跑法：python -m src.cli --words "..." --sweep --repeats 2
 #
-# 注：下面的 model 标识都是示例，务必以服务商控制台的「模型广场」实际标识为准，
-#     写错会得到 E_NOT_FOUND（地址或模型名不存在），不会消耗多少额度。
+# 没配的那家会被自动跳过并提示，不会发请求，也不会中断整轮。
+# 注：model 标识务必以服务商控制台的「模型广场」为准；写错只会得到 E_NOT_FOUND，几乎不花钱。
 
-# ── 性价比档：日常主力候选 ──────────────────────────────
+# ── DeepSeek ────────────────────────────────────────────────
 [[model]]
 label = "DeepSeek V4 Flash"
-model = "deepseek-ai/DeepSeek-V4-Flash"
-note = "最便宜的一档，先测它"
+model = "deepseek-v4-flash"
+provider = "deepseek"
+note = "便宜，先测它"
 
-[[model]]
-label = "Qwen3.8-Flash"
-model = "Qwen/Qwen3.8-Flash"
-note = "通义小模型，英文写作常见选择"
-
-[[model]]
-label = "GLM-5.3-Flash"
-model = "zai-org/GLM-5.3-Flash"
-note = "智谱小模型"
-
-[[model]]
-label = "MiniMax-M2.7"
-model = "MiniMaxAI/MiniMax-M2.7"
-note = "价格最低的一档"
-
-# ── 旗舰档：看上限，不一定选 ──────────────────────────────
 [[model]]
 label = "DeepSeek V4 Pro"
-model = "deepseek-ai/DeepSeek-V4-Pro"
-note = "旗舰，用来当质量上限参照"
+model = "deepseek-v4-pro"
+provider = "deepseek"
+note = "旗舰，质量上限参照"
+
+# ── 月之暗面 Kimi ────────────────────────────────────────────
+[[model]]
+label = "Kimi K2.6"
+model = "kimi-k2.6"
+provider = "moonshot"
+note = "长上下文强，看英语写作"
+
+# ── 智谱 GLM ────────────────────────────────────────────────
+[[model]]
+label = "GLM-5.3-Flash"
+model = "glm-5.3-flash"
+provider = "zhipu"
+note = "小模型档"
 
 [[model]]
 label = "GLM-5.4"
-model = "zai-org/GLM-5.4"
+model = "glm-5.4"
+provider = "zhipu"
 note = "旗舰"
 
+# ── 阿里通义 ────────────────────────────────────────────────
 [[model]]
-label = "Qwen3.7-Plus"
-model = "Qwen/Qwen3.7-Plus"
-note = "中档，性价比与质量的折中"
+label = "Qwen3.8-Flash"
+model = "qwen3.8-flash"
+provider = "qwen"
+note = "小模型档"
 
-# ── 地板档：证明“便宜会不会明显更差” ──────────────────────
+# ── 硅基流动（一个 key 打通多家模型，适合广撒） ───────────────
 [[model]]
-label = "Qwen3-8B"
+label = "硅基流动 / Qwen3-8B"
 model = "Qwen/Qwen3-8B"
-note = "免费小模型，看下限在哪"
+provider = "siliconflow"
+note = "免费模型，地板参照"

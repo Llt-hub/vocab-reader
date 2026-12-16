@@ -66,6 +66,7 @@ def sweep(
     specs: list[candidates.ModelSpec],
     base_cfg,
     *,
+    providers: dict[str, object] | None = None,
     repeats: int = 1,
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
     timeout: float = 60.0,
@@ -74,7 +75,7 @@ def sweep(
     rows: list[SweepRow] = []
     for spec in specs:
         try:
-            cfg = spec.to_config(base_cfg)
+            cfg = spec.to_config(base_cfg, providers)
             backend: LLMBackend = OpenAICompatBackend(cfg)
         except Exception as exc:  # 配置问题就地记下，不中断整轮
             rows.append(SweepRow(label=spec.key, model=spec.model, error=f"配置问题：{exc}"))
@@ -198,6 +199,7 @@ def run(
     specs: list[candidates.ModelSpec],
     base_cfg,
     *,
+    providers: dict[str, object] | None = None,
     repeats: int = 1,
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
     timeout: float = 60.0,
@@ -206,7 +208,7 @@ def run(
     """同 sweep()，但每跑完一次就回调，方便命令行实时打印进度。"""
     rows: list[SweepRow] = []
     for i in range(repeats):
-        for row in sweep(pack, params, specs, base_cfg, repeats=1,
+        for row in sweep(pack, params, specs, base_cfg, providers=providers, repeats=1,
                          max_attempts=max_attempts, timeout=timeout):
             row.repeat = i + 1
             rows.append(row)
