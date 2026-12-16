@@ -70,7 +70,7 @@ def _read_toml(path: Path) -> dict:
         ) from exc
 
 
-def load_config(secrets_path: Path | None = None) -> LLMConfig:
+def load_config(secrets_path: Path | None = None, *, require_model: bool = True) -> LLMConfig:
     path = secrets_path or paths.SECRETS_FILE
     data = _read_toml(path)
     section = data.get("llm", {}) if isinstance(data, dict) else {}
@@ -106,10 +106,10 @@ def load_config(secrets_path: Path | None = None) -> LLMConfig:
                 f"{key} 必须是数字。", f"当前值：{raw!r}"
             ) from None
 
-    return validate(cfg)
+    return validate(cfg, require_model=require_model)
 
 
-def validate(cfg: LLMConfig) -> LLMConfig:
+def validate(cfg: LLMConfig, *, require_model: bool = True) -> LLMConfig:
     if cfg.backend not in BACKENDS:
         raise ConfigError(
             f"不认识的 backend：{cfg.backend!r}",
@@ -138,7 +138,7 @@ def validate(cfg: LLMConfig) -> LLMConfig:
             "例如填 https://api.deepseek.com/v1。",
         )
 
-    if not cfg.model:
+    if require_model and not cfg.model:
         raise ConfigError("还没有填 model（模型名）。", "填服务商文档里的模型标识，例如 deepseek-chat。")
 
     if cfg.needs_key:

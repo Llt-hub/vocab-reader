@@ -218,13 +218,14 @@ def run_sweep(
         raise CliError(str(exc)) from exc
 
     # 横评一定走真实接口：清单只有模型名，没有离线替代品
+    # model 这里不要求填：模型名来自 models.toml，secrets 里那一行在横评时是多余的
     try:
-        cfg = config.load_config()
+        cfg = config.load_config(require_model=False)
         cfg.backend = config.BACKEND_OPENAI
-        config.validate(cfg)
+        config.validate(cfg, require_model=False)
     except config.ConfigError as exc:
         raise CliError(
-            f"横评需要先配好 [llm]（base_url / model / api_key）：{exc}"
+            f"横评需要先配好 [llm] 里的 base_url 与 api_key（model 可留空）：{exc}"
         ) from exc
 
     def report(row: sweep.SweepRow) -> None:
