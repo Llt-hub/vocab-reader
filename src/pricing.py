@@ -65,11 +65,13 @@ def cost(
 
 
 def format_yuan(value: float | None) -> str:
-    """人的读法：小于一分钱就说「不到 1 分」，别显示 0.0003 这种。"""
+    """统一用「元」，别用「分」——0.6 分这种说法要读者自己换算一遍，容易看成 6 毛。"""
     if value is None:
         return "—"
     if value == 0:
         return "免费"
-    if value < 0.01:
-        return f"{value * 100:.2f} 分"
-    return f"{value:.3f} 元"
+    if value >= 1:
+        return f"{value:.2f} 元"
+    if value >= 0.01:
+        return f"{value:.3f} 元"
+    return f"{value:.4f} 元"
