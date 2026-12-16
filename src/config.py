@@ -12,13 +12,18 @@ from . import paths
 BACKEND_OPENAI = "openai_compat"
 BACKEND_OLLAMA = "ollama"
 BACKEND_DEMO = "demo_static"
-BACKENDS = (BACKEND_OPENAI, BACKEND_OLLAMA, BACKEND_DEMO)
+# 「看配置自己决定」：配了可用的一家就走真实接口，什么都没配就用离线示例。
+# 用处是让 `python -m src.cli --words "..."` 不带参数也能得到用户想要的结果，
+# 同时保证 clone 下来还没填 key 的人不会一上来就报错。
+BACKEND_AUTO = "auto"
+BACKENDS = (BACKEND_OPENAI, BACKEND_OLLAMA, BACKEND_DEMO, BACKEND_AUTO)
 
 ENV_MAP = {
     "VOCAB_READER_BACKEND": "backend",
     "VOCAB_READER_BASE_URL": "base_url",
     "VOCAB_READER_MODEL": "model",
     "VOCAB_READER_API_KEY": "api_key",
+    "VOCAB_READER_PROVIDER": "provider",
 }
 DEFAULT_BASE_URLS = {
     BACKEND_OLLAMA: "http://localhost:11434",
@@ -51,6 +56,9 @@ class LLMConfig:
     max_tokens: int = 4096
     # None 表示不发送，用平台默认温度
     temperature: float | None = None
+    # 默认用哪一家。[llm] provider = "deepseek" 时，地址/密钥/模型从 [provider.deepseek] 取。
+    # 这样用户不必在 [llm] 里重复抄一遍密钥，也避免两处不一致。
+    provider: str = ""
 
     @property
     def needs_key(self) -> bool:
@@ -67,6 +75,7 @@ class Provider:
     name: str
     base_url: str = ""
     api_key: str = ""
+    model: str = ""
     max_tokens: int | None = None
     temperature: float | None = None
 
@@ -93,6 +102,7 @@ def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
             name=name,
             base_url=str(section.get("base_url", "")).strip(),
             api_key=str(section.get("api_key", "")).strip(),
+            model=str(section.get("model", "")).strip(),
         )
         # 空 key 视为「还没填」，整段跳过：这样五家的段落可以一直留在文件里，填一个用一 个
         if not item.api_key:
@@ -144,6 +154,7 @@ def load_config(
         base_url=str(section.get("base_url", "")).strip(),
         model=str(section.get("model", "")).strip(),
         api_key=str(section.get("api_key", "")).strip(),
+        provider=str(section.get("provider", "")).strip(),
     )
     if "timeout" in section:
         try:
@@ -170,7 +181,42 @@ def load_config(
                 f"{key} 必须是数字。", f"当前值：{raw!r}"
             ) from None
 
+    # 指定了默认 provider：地址、密钥、模型都从那一家的段落取，[llm] 里不必重复抄
+    if cfg.provider:
+        # 但 [llm] 里明确写了的 model 优先：想临时换模型只改一行，不必去动 provider 段
+        explicit_model = cfg.model
+        apply_provider(cfg, load_providers(path), cfg.provider)
+        if explicit_model:
+            cfg.model = explicit_model
+
     return validate(cfg, require_model=require_model, require_transport=require_transport)
+
+
+def apply_provider(
+    cfg: LLMConfig, providers: dict[str, Provider], name: str
+) -> LLMConfig:
+    """把某一家 provider 的地址/密钥/模型/可选参数盖到 cfg 上，返回同一个对象。
+
+    `[llm] provider` 与命令行 `--provider` 都走这里，避免两套写法各自实现一遍。
+    """
+    picked = providers.get(name)
+    if picked is None:
+        known = "、".join(sorted(providers)) or "（一家都没配）"
+        raise ConfigError(
+            f"没有名为 {name!r} 的 provider 可用。已配的有：{known}",
+            f"在 secrets.toml 加一段 [provider.{name}] 并填 base_url 与 api_key；"
+            "若已经填了，检查 api_key 是否为空——空的段落会被当成「还没填」跳过。",
+        )
+    cfg.provider = name
+    cfg.base_url = picked.base_url
+    cfg.api_key = picked.api_key
+    if picked.model:
+        cfg.model = picked.model
+    if picked.max_tokens is not None:
+        cfg.max_tokens = picked.max_tokens
+    if picked.temperature is not None:
+        cfg.temperature = picked.temperature
+    return cfg
 
 
 def validate(

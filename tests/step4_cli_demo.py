@@ -39,13 +39,18 @@ def main() -> int:
     print("4) 端到端：两批词各挑到对得上的样例")
     with tempfile.TemporaryDirectory() as tmp:
         records = Path(tmp)
-        rec1, path1, note1 = cli.run(B1, level="AUTO", genre="叙事", records_dir=records)
+        # 显式指定离线后端：默认是 auto，本机配了密钥时会去调真实接口，这组用例要的偏偏是不发请求
+        rec1, path1, note1 = cli.run(
+            B1, level="AUTO", genre="叙事", backend_name=config.BACKEND_DEMO, records_dir=records
+        )
         assert rec1.coverage == 1.0, (rec1.coverage, rec1.missed)
         assert not rec1.missed
         assert "离线示例" in note1
         print(f"  [ok] B1 覆盖率 {rec1.coverage:.0%}，样例匹配 {rec1.model}")
 
-        rec2, _, _ = cli.run(B2, level="CET6", genre="叙事", records_dir=records)
+        rec2, _, _ = cli.run(
+            B2, level="CET6", genre="叙事", backend_name=config.BACKEND_DEMO, records_dir=records
+        )
         assert rec2.coverage == 1.0, (rec2.coverage, rec2.missed)
         print(f"  [ok] B2 覆盖率 {rec2.coverage:.0%}，样例匹配 {rec2.model}")
         assert rec1.model != rec2.model, "两批词应命中不同样例"
@@ -76,7 +81,7 @@ def main() -> int:
         else:
             raise AssertionError(f"{kind} 应当报错")
     try:
-        cli.run(B1, backend_name="openai_compat")
+        cli.run(B1, backend_name="ollama")
     except cli.CliError as exc:
         print(f"  [ok] 未实现后端 → {exc}")
     else:

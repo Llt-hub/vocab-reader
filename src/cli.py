@@ -4,7 +4,8 @@
     python -m src.cli --words words.txt
     python -m src.cli --words "..." --sweep --repeats 2   # 按 models.toml 横评多个模型
 
-默认走 demo_static（离线示例，不发请求）；配好密钥后加 --backend openai_compat 走真实接口。
+默认走 auto：配好密钥就用真实接口，什么都没配就用 demo_static（离线示例，不发请求）。
+命令行的 --backend / --provider / --model 都可以临时改，不必动配置文件。
 """
 
 from __future__ import annotations
@@ -79,7 +80,10 @@ def resolve_config(name: str, *, provider: str = "", model: str = "") -> config.
     """demo_static 不需要配置；其余后端在这里就把配置错误暴露出来，不等到生成时。
 
     provider / model 是命令行覆盖项：secrets.toml 里配了多家 key 之后，换一家只是换个名字。
+    name 为 auto 时按配置自行判断：有可用的密钥就走真实接口，否则退回离线示例。
     """
+    if name == config.BACKEND_AUTO:
+        name = _auto_backend(provider=provider)
     if name == config.BACKEND_DEMO:
         return config.LLMConfig(backend=config.BACKEND_DEMO)
     try:
@@ -90,25 +94,26 @@ def resolve_config(name: str, *, provider: str = "", model: str = "") -> config.
         # 命令行显式指定了后端，就覆盖文件里的默认值，避免两处打架；覆盖后重新校验一遍
         cfg.backend = name
         if provider:
-            providers = config.load_providers()
-            picked = providers.get(provider)
-            if picked is None:
-                known = "、".join(sorted(providers)) or "（一家都没配）"
-                raise config.ConfigError(
-                    f"没有名为 {provider!r} 的 provider。已配的有：{known}",
-                    f"在 secrets.toml 加一段 [provider.{provider}]，填 base_url 与 api_key。",
-                )
-            cfg.base_url = picked.base_url
-            cfg.api_key = picked.api_key
-            if picked.max_tokens is not None:
-                cfg.max_tokens = picked.max_tokens
-            if picked.temperature is not None:
-                cfg.temperature = picked.temperature
+            config.apply_provider(cfg, config.load_providers(), provider)
         if model:
             cfg.model = model
         return config.validate(cfg)
     except config.ConfigError as exc:
         raise CliError(f"配置有问题：{exc}") from exc
+
+
+def _auto_backend(*, provider: str = "") -> str:
+    """auto 的判定：命令行指定了 provider、或配置里有能用的地址+密钥，就走真实接口。
+
+    判定失败（配置本身写坏）时不吞异常——把配置错误原样抛给用户，比悄悄退回离线示例好：
+    否则用户会以为「模型生成的文章」其实是示例文件。
+    """
+    if provider:
+        return config.BACKEND_OPENAI
+    cfg = config.load_config(require_model=False, require_transport=False)
+    if cfg.base_url and cfg.api_key:
+        return config.BACKEND_OPENAI
+    return config.BACKEND_DEMO
 
 
 def generate(
@@ -174,7 +179,7 @@ def run(
     *,
     level: str = "AUTO",
     genre: str = "说明",
-    backend_name: str = config.BACKEND_DEMO,
+    backend_name: str = config.BACKEND_AUTO,
     records_dir: Path | None = None,
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
     provider: str = "",
@@ -190,7 +195,8 @@ def run(
         raise CliError(str(exc)) from exc
 
     cfg = resolve_config(backend_name, provider=provider, model=model)
-    backend = build_backend(backend_name, cfg)
+    # 用 cfg.backend 而不是命令行传进来的名字：auto 已经在这里被解析成具体后端了
+    backend = build_backend(cfg.backend, cfg)
 
     diagnosis = backend.probe()
     if not diagnosis.ok:
@@ -308,9 +314,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--level", "-l", default="AUTO", help="AUTO（默认，不约束水平）/ CET4 / CET6")
     p.add_argument("--genre", "-g", default="说明", help="文体：说明 / 叙事 / 议论 …")
     p.add_argument(
-        "--backend", "-b", default=config.BACKEND_DEMO,
-        choices=[config.BACKEND_DEMO, config.BACKEND_OPENAI],
-        help="demo_static（默认，离线示例，不发请求）/ openai_compat（真实 API，需配置密钥）",
+        "--backend", "-b", default=config.BACKEND_AUTO,
+        choices=[config.BACKEND_AUTO, config.BACKEND_DEMO, config.BACKEND_OPENAI],
+        help=(
+            "auto（默认，配了密钥就用真实接口，没配就用离线示例）/ "
+            "demo_static（离线示例，不发请求）/ openai_compat（真实 API）"
+        ),
     )
     p.add_argument(
         "--max-attempts", "-a", type=int, default=retry.DEFAULT_MAX_ATTEMPTS,
