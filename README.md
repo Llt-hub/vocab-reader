@@ -26,7 +26,7 @@ the discussion often becomes unclear because the goals are **ambiguous**...
 
 ## 三分钟跑通
 
-只要求 Python 3.10+。**当前命令行部分只有一个第三方依赖**，就是 `requests`。
+只要求 **Python 3.11+**（用到标准库 `tomllib`；实测在 3.13 与 3.14 上跑通）。**当前命令行部分只有一个第三方依赖**，就是 `requests`。
 
 ```bash
 git clone <本仓库地址> vocab-reader
