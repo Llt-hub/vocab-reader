@@ -226,3 +226,8 @@ python tests/step10_importer.py     # 以及 step1 … step9
 ## LICENSE
 
 MIT，见 `LICENSE`。
+
+## 致谢
+
+代码由我（LLT）设计与审查，实现过程中使用了豆包（Doubao）辅助编写与调试。
+LICENSE 里的版权行仍只署我本人——AI 不是能持有权利的法律主体，工具写在致谢里更合适。

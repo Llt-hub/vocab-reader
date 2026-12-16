@@ -94,7 +94,7 @@ def main() -> int:
     ranged = prompt_builder.build(pack, GenParams(length_min=300, length_max=200))[1]["content"]
     assert "200–300 词" in ranged
     print("  [ok] 显式 length 生效，且上下限颠倒会自动纠正")
-    assert PROMPT_VERSION == "3"
+    assert PROMPT_VERSION == "4"
     print(f"  [ok] PROMPT_VERSION={PROMPT_VERSION}（改 prompt 必升版本，旧缓存不能冒充新结果）")
 
     print("10) 空词表与空缺失词")
@@ -114,6 +114,15 @@ def main() -> int:
     assert "放弃它，不要为此写坏句子" in repair
     assert ARTICLE in repair
     print("  [ok] 修复 prompt 带缺失词与原文，且允许放弃无法自然融入的词")
+
+    print("12) 两种 prompt 末尾都有一句道谢，且不贴在待修原文后面")
+    first = prompt_builder.build(pack, default_params)[1]["content"]
+    assert first.rstrip().endswith("谢谢。"), first[-60:]
+    assert repair.index("谢谢。") < repair.index("原文"), "道谢不能跟在原文后面，否则会被当成正文"
+    assert prompt_builder.build_repair(pack, default_params, ARTICLE, ["obscure"])[0] == (
+        prompt_builder.build(pack, default_params)[0]
+    ), "道谢只加在 user 消息里，system 不必重复"
+    print("  [ok] 首轮与补轮都带「谢谢」，位置在指令段末尾")
 
     print("\n全部通过")
     return 0

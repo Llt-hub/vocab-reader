@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from .models import GenParams, VocabPack
 
-PROMPT_VERSION = "3"
+PROMPT_VERSION = "4"
+
+# 请求末尾的一句道谢。不承担任何约束功能，也**不能**替代上面那些硬约束：
+# 它只是把「请你写」说成「请你写，谢谢」——对模型客气一点，不指望它因此更听话。
+# 位置刻意放在指令段末尾：补轮时消息最后是待修的原文，道谢不能贴在原文后面，
+# 否则模型可能把「谢谢」当成正文的一部分。代价只有 2–3 个 token，按单价折不到
+# 0.00001 元，落在耗时噪声里（docs/06 §2.10）。
+THANKS = "谢谢。"
 
 LEVEL_LABEL = {
     "AUTO": "",
@@ -75,6 +82,7 @@ def build(pack: VocabPack, params: GenParams) -> list[dict]:
         *_requirements(pack, params),
         "",
         "请写一篇能自然容纳以上目标词的英语短文。先想清楚要讲什么，再动笔。",
+        THANKS,
     ])
     return [
         {"role": "system", "content": SYSTEM},
@@ -107,7 +115,7 @@ def build_repair(
         "写作要求",
         *_requirements(pack, params),
         "",
-        "只输出修改后的完整正文。",
+        f"只输出修改后的完整正文。{THANKS}",
         "",
         "原文",
         article.strip(),
