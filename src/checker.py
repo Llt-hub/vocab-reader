@@ -32,6 +32,11 @@ def _forms(word: str, lexicon: _lexicon.Lexicon | None) -> set[str]:
     return forms
 
 
+def forms_of(word: str, lexicon: _lexicon.Lexicon | None = None) -> set[str]:
+    """某个词的等价形式集合。highlight 要用同一套判定，避免"标出来的"与"算命中"不一致。"""
+    return _forms(word, lexicon)
+
+
 def coverage(article: str, pack: VocabPack, lexicon: _lexicon.Lexicon | None = None) -> CoverageReport:
     """按「目标词 ≥ 一个等价形式出现即算命中」统计覆盖率。
 

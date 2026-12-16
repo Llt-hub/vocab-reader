@@ -16,7 +16,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import candidates, checker, config, paths, pricing, prompt_builder, retry, sweep
+from . import candidates, checker, config, highlight, paths, pricing, prompt_builder, retry, sweep
 from .lexicon import normalize_token
 from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError, OpenAICompatBackend
 from .models import (
@@ -137,9 +137,16 @@ def generate(
     )
 
 
-def render_markdown(record: GenRecord, *, note: str, history: list[dict] | None = None) -> str:
+def render_markdown(
+    record: GenRecord,
+    *,
+    note: str,
+    history: list[dict] | None = None,
+    highlight_style: str = "markdown",
+) -> str:
     total = len(record.pack.words)
     hit = total - len(record.missed)
+    body = highlight.mark(record.article, record.pack.words, highlight_style)
     lines = [
         f"# {record.ts[:10]} · {total} 词 · {record.params.level}",
         "",
@@ -165,7 +172,7 @@ def render_markdown(record: GenRecord, *, note: str, history: list[dict] | None 
         "",
         "## 正文",
         "",
-        record.article.strip(),
+        body.strip(),
         "",
     ]
     return "\n".join(lines)
@@ -364,6 +371,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-stream", action="store_true",
         help="不要边生成边打印，等整篇回来再显示（脚本调用、看完整结构时更方便）",
     )
+    p.add_argument(
+        "--no-highlight", action="store_true",
+        help="不把目标词加粗/染色（默认只在终端里上色，重定向到文件时自动关掉）",
+    )
     return p
 
 
@@ -388,17 +399,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     streamed = {"on": False}
+    use_color = (not args.no_highlight) and sys.stdout.isatty()
+    # 用词表在这里就要拿到，才能边流边标；先按同样的解析规则取一次
+    try:
+        words_for_color = parse_words(args.words)[0]
+    except CliError as exc:
+        # 与 run() 里的报错路径保持一致：解析不出来就退 2，不往下走
+        print(f"出错了：{exc}", file=sys.stderr)
+        return 2
+    painter = highlight.StreamHighlighter(
+        words_for_color, "ansi" if use_color else "none"
+    )
 
     def on_round(attempt: int, kind: str) -> None:
         if attempt == 1:
             print("生成中：正文一到就打出来（前面这段等待是模型在打草稿）…")
             print()
         else:
+            sys.stdout.write(painter.finish())  # 把上一轮末尾没吐完的半个词吐掉
             print(f"\n\n—— 第 {attempt} 轮：补缺失词，重写全文 ——\n")
 
     def on_delta(piece: str) -> None:
         streamed["on"] = True
-        sys.stdout.write(piece)
+        sys.stdout.write(painter.feed(piece))
         sys.stdout.flush()
 
     try:
@@ -421,11 +444,12 @@ def main(argv: list[str] | None = None) -> int:
     hit = total - len(record.missed)
     print()
     if streamed["on"]:
+        sys.stdout.write(painter.finish())
         if record.attempts > 1:
             print("（上面最后一版是修补后的最终稿，前几稿已作废）")
         print()
     else:
-        print(record.article.strip())
+        print(highlight.mark(record.article, record.pack.words, "ansi" if use_color else "none").strip())
         print()
     print("—" * 40)
     print(f"来源：{note}")
