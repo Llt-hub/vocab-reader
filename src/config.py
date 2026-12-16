@@ -44,8 +44,11 @@ class LLMConfig:
     model: str = ""
     api_key: str = ""
     timeout: float = 60.0
-    # 0 表示不发送该字段，交给平台默认；非零才写进请求体
-    max_tokens: int = 0
+    # 默认显式给 4096：2026-12 实测 DeepSeek / Kimi / MiniMax 默认均开思考链，
+    # 不传这个字段时平台默认上限会被思考内容吃光，正文返回空（表现为 E_EMPTY，
+    # 很容易被误判成模型不会写）。显式上限只在真用到时才计费，调大没有成本。
+    # 填 0 表示不发送该字段，交给平台默认。
+    max_tokens: int = 4096
     # None 表示不发送，用平台默认温度
     temperature: float | None = None
 

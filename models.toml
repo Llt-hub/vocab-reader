@@ -4,70 +4,110 @@
 # 哪家的 api_key 是空的，那家的候选会被自动跳过并提示，不会发请求，也不中断整轮。
 #
 # 跑法：python -m src.cli --words "..." --sweep --repeats 2
+# 先验：python tools/check_models.py（逐个发一次极短请求，确认 model 标识真的存在）
 #
-# 注：model 标识以服务商控制台为准；写错只会得到 E_NOT_FOUND，几乎不花钱。
+# 下面的 model 标识已于 2026-12-16 用各家 GET /models 实际核对过。
+#
+# ── 两条硬约束（都是实测踩出来的）───────────────────────────
+# 1. max_tokens 每条都写死 4096。DeepSeek / Kimi / MiniMax / GLM 现在默认都开思考链，
+#    思考 token 与正文共用这个上限。不显式给大值，思考就把额度吃光：正文要么空（E_EMPTY），
+#    要么写到半句被截断（finish_reason=length）。上限本身不额外计费，只按实际用量收钱。
+# 2. temperature 默认统一 0.8 以保证可比。Kimi K3 系列只接受 1，是平台硬限制，
+#    因此那两条单独设 temperature = 1；它们与其它模型不严格可比，看结论时要记得这点。
 
 # ── DeepSeek（深度求索）────────────────────────────────────
 [[model]]
 label = "DeepSeek Flash"
 model = "deepseek-flash"
 provider = "deepseek"
+max_tokens = 4096
 note = "主力小尺寸，便宜；闲时半价"
 
 [[model]]
-label = "DeepSeek Pro"
-model = "deepseek-pro"
+label = "DeepSeek V4 Pro"
+model = "deepseek-v4-pro"
 provider = "deepseek"
+max_tokens = 4096
 note = "旗舰，质量上限参照"
 
 # ── 月之暗面 Kimi ──────────────────────────────────────────
+# 账号下只有 kimi-k3 / kimi-k3.1-pro，两者都只接受 temperature = 1。
 [[model]]
-label = "Kimi K2.6"
-model = "kimi-k2.6"
+label = "Kimi K3"
+model = "kimi-k3"
 provider = "moonshot"
-note = "长上下文强，看英语写作自然度"
+max_tokens = 4096
+temperature = 1
+note = "只接受 temperature=1；英语自然度对照"
+
+[[model]]
+label = "Kimi K3.1 Pro"
+model = "kimi-k3.1-pro"
+provider = "moonshot"
+max_tokens = 4096
+temperature = 1
+note = "只接受 temperature=1；旗舰"
 
 # ── 智谱 GLM ───────────────────────────────────────────────
+# 2026-12-16 实测：账号余额不足（HTTP 429 code 1113），两条候选跑不了。
+# 充值后无需改这里，直接跑即可。
 [[model]]
 label = "GLM-5.3-Flash"
 model = "glm-5.3-flash"
 provider = "zhipu"
-note = "小模型档，便宜"
+max_tokens = 4096
+note = "小模型档；当前账号余额不足，跑不了"
 
 [[model]]
 label = "GLM-5.4"
 model = "glm-5.4"
 provider = "zhipu"
-note = "旗舰"
+max_tokens = 4096
+note = "旗舰；当前账号余额不足，跑不了"
 
 # ── 阿里通义千问 ───────────────────────────────────────────
 [[model]]
 label = "Qwen3.8-Flash"
 model = "qwen3.8-flash"
 provider = "qwen"
-note = "小模型档"
+max_tokens = 4096
+note = "小模型档，便宜"
+
+[[model]]
+label = "Qwen3.7-Plus"
+model = "qwen3.7-plus"
+provider = "qwen"
+max_tokens = 4096
+note = "中档，质量与价格折中"
 
 # ── MiniMax（稀宇科技）─────────────────────────────────────
 [[model]]
-label = "MiniMax-M2.7"
-model = "MiniMax-M2.7"
+label = "MiniMax-M3.1-Flash"
+model = "MiniMax-M3.1-Flash"
 provider = "minimax"
-note = "性价比档"
+max_tokens = 4096
+note = "小模型档"
 
 [[model]]
 label = "MiniMax-M4"
 model = "MiniMax-M4"
 provider = "minimax"
-note = "2026-12 新旗舰；默认开思考，max_tokens 要调大（见该条注释）"
 max_tokens = 4096
+note = "2026-12 新旗舰"
 
-# ── 硅基流动（第三方聚合，不是模型厂商；有账号再启用）─────────
-# 它把 DeepSeek / Qwen / GLM / Kimi / MiniMax 摆在一起卖，用一个 key 测多家最省事。
-# 但你已经有各家官方 key 时，不必再注册它——官方直连的结论更可信。
-# 想用就取消下面三行的注释，并在 secrets.toml 配 [provider.siliconflow]。
-#
-# [[model]]
-# label = "硅基流动 / Qwen3-8B"
-# model = "Qwen/Qwen3-8B"
-# provider = "siliconflow"
-# note = "免费模型，地板参照"
+# ── 硅基流动（第三方聚合，不是模型厂商）─────────────────────
+# 它把 DeepSeek / Qwen / GLM / Kimi / MiniMax 摆在一起卖，一个 key 测多家。
+# 有各家官方 key 时优先用官方直连，聚合平台的结果可能被中间层改过参数。
+[[model]]
+label = "硅基流动 / Qwen3-8B"
+model = "Qwen/Qwen3-8B"
+provider = "siliconflow"
+max_tokens = 4096
+note = "免费模型，地板参照"
+
+[[model]]
+label = "硅基流动 / DeepSeek-V4-Flash"
+model = "deepseek-ai/DeepSeek-V4-Flash"
+provider = "siliconflow"
+max_tokens = 4096
+note = "对照：与官方 deepseek-flash 是否等价"

@@ -144,24 +144,38 @@ class OpenAICompatBackend:
             payload["temperature"] = self.cfg.temperature
         data = self._post("/chat/completions", payload, timeout=timeout or self.timeout)
 
-        try:
-            choice = data["choices"][0]
-            text = choice["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
+        choices = data.get("choices")
+        if not choices:
+            # HTTP 200 但没有 choices：MiniMax 等平台在瞬时拥塞时这么回。属于一次性抖动，
+            # 直接重发同一条请求通常就正常，所以标成可重试，别当成配置错误让人去改 base_url。
+            raise LLMError(
+                KIND_SHAPE,
+                "对方返回 200 但没有 choices 内容。",
+                "多半是平台瞬时抖动，重发一次通常就好；连续几次都这样就查服务商状态页。",
+                raw=_snippet(str(data), self.cfg.api_key),
+                retryable=True,
+            )
+
+        choice = choices[0]
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if not isinstance(message, dict):
             raise LLMError(
                 KIND_SHAPE,
                 "返回结构不符合 chat/completions 约定。",
                 "确认 base_url 指向的是 OpenAI 兼容接口，而不是别的服务。",
                 raw=_snippet(str(data), self.cfg.api_key),
-            ) from exc
+            )
+        text = message.get("content")
 
         if not isinstance(text, str) or not text.strip():
+            reasoning = message.get("reasoning_content") or ""
             raise LLMError(
                 KIND_EMPTY,
                 "对方返回了空正文。",
                 "可能是触发了内容审核，或该模型只返回了工具调用。"
                 "若该模型默认开启思考链，思考 token 会吃掉 max_tokens，把 max_tokens 调大再试。",
-                raw=_snippet(str(data), self.cfg.api_key),
+                raw=f"思考内容 {len(reasoning)} 字；{_snippet(str(data), self.cfg.api_key)}",
+                retryable=True,
             )
 
         return ChatResult(

@@ -245,13 +245,26 @@ def main() -> int:
             raise AssertionError("应当报 ValueError")
     print("  [ok] 都明确报 ValueError")
 
-    print("12) max_tokens / temperature：配了才发，不配不出现")
+    print("12) max_tokens / temperature：默认发安全上限，显式配了按值，填 0 不发送")
     with Server() as srv:
         srv.chat_plan = [ok("fine.")]
         make_backend(srv).chat([{"role": "user", "content": "hi"}], timeout=5)
         body = [r for r in srv.requests if "chat/completions" in r["path"]][0]["body"]
+        # 默认显式给上限：思考型模型不传会被平台默认值截断，正文返回空
+        assert body.get("max_tokens") == config.LLMConfig().max_tokens, body
+        assert "temperature" not in body, body
+        print(f"  [ok] 默认发送 max_tokens={body['max_tokens']}，不发送 temperature")
+
+    with Server() as srv:
+        srv.chat_plan = [ok("fine.")]
+        cfg = config.LLMConfig(
+            backend=config.BACKEND_OPENAI, base_url=srv.base_url, model="m",
+            api_key=KEY, max_tokens=0, temperature=None,
+        )
+        OpenAICompatBackend(cfg).chat([{"role": "user", "content": "hi"}], timeout=5)
+        body = [r for r in srv.requests if "chat/completions" in r["path"]][0]["body"]
         assert "max_tokens" not in body and "temperature" not in body, body
-        print("  [ok] 未配置时请求体里没有这两个字段（避免平台 400）")
+        print("  [ok] 显式填 0 / None 时请求体里没有这两个字段（避免平台 400）")
 
     with Server() as srv:
         srv.chat_plan = [ok("fine.")]
@@ -286,6 +299,18 @@ def main() -> int:
                                  network_retries=0, sleep=lambda s: None)
         assert not outcome.truncated
         print("  [ok] finish_reason=stop → truncated=False")
+
+    print("15) HTTP 200 但没有 choices：算可重试的抖动，不冒充配置错误")
+    with Server() as srv:
+        srv.chat_plan = [
+            (200, {"model": "m", "choices": []}),
+            (200, {"model": "m", "choices": [{"message": {"content": FULL}, "finish_reason": "stop"}]}),
+        ]
+        pack = VocabPack(words=["casual"], batch_date="d", source="paste")
+        outcome = retry.generate(pack, GenParams(), make_backend(srv), max_attempts=2, timeout=5,
+                                 network_retries=2, sleep=lambda s: None)
+        assert outcome.attempts == 1 and outcome.report.rate == 1.0, outcome.attempts
+        print("  [ok] 空 choices 自动重发一次后成功，未被当成 base_url 配错")
 
     print("\n全部通过")
     return 0
