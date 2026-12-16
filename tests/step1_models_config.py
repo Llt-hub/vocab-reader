@@ -39,6 +39,16 @@ def main() -> int:
     assert params.level == "CET6" and not hasattr(params, "unknown_field")
     print("  [ok] VocabPack / GenParams 序列化与未知字段容错")
 
+    # 难度只开放 CET4 / CET6：大小写与连字符写法归一，非法值直接拒绝
+    assert GenParams(level="cet4").level == "CET4"
+    assert GenParams(level=" CET-6 ").level == "CET6"
+    try:
+        GenParams(level="考研")
+    except ValueError as exc:
+        print(f"  [ok] 非法难度被拒 → {exc}")
+    else:
+        raise AssertionError("level='考研' 应当报 ValueError，但没有报错")
+
     print("3) config 校验")
     expect_error(lambda: config.validate(config.LLMConfig(base_url="", model="m", api_key="k")), "空 base_url")
     expect_error(

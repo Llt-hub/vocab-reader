@@ -11,6 +11,11 @@ SOURCE_OCR = "ocr"
 SOURCE_BOOK = "book"
 SOURCE_MANUAL = "manual"
 
+LEVEL_CET4 = "CET4"
+LEVEL_CET6 = "CET6"
+# 当前只开放四六级；考研等其他档位等 prompt 模板与词库就绪后再加。
+LEVELS = (LEVEL_CET4, LEVEL_CET6)
+
 
 @dataclass(slots=True)
 class VocabPack:
@@ -57,6 +62,19 @@ class GenParams:
     mode: str = "A"
     length_min: int | None = None
     length_max: int | None = None
+
+    def __post_init__(self) -> None:
+        # 兼容 cet4 / CET-4 / " cet6 " 等写法，统一成 CET4 / CET6；非法值直接报错，不静默兜底。
+        raw = self.level
+        if raw is None:
+            raise ValueError(f"难度不能为空。当前只支持 {'、'.join(LEVELS)}。")
+        normalized = str(raw).strip().upper().replace("-", "").replace(" ", "")
+        if normalized not in LEVELS:
+            raise ValueError(
+                f"不支持的难度：{raw!r}。当前只支持 {'、'.join(LEVELS)}，"
+                "考研等其他档位后续开放。"
+            )
+        self.level = normalized
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

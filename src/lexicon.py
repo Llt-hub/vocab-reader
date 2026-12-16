@@ -74,6 +74,25 @@ def _rule_candidates(word: str) -> list[str]:
     return [w for w in out if w and not (w in seen or seen.add(w))]
 
 
+def candidate_forms(word: str) -> set[str]:
+    """一个词可能的等价形式（含原形），用于覆盖率匹配，不用于拼写校验。
+
+    纯规则法：不读词库、不依赖 nltk 数据。宁可多给候选（覆盖率放宽），
+    也不要少给（会产生假缺失，触发无意义的重试）。
+    """
+    key = normalize_token(word)
+    if not key:
+        return set()
+    forms = {key}
+    for part in _SPLIT_HYPHEN.split(key):
+        part = normalize_token(part)
+        if not part:
+            continue
+        forms.add(part)
+        forms.update(f for f in _rule_candidates(part) if len(f) >= 3)
+    return forms
+
+
 class Lexicon:
     def __init__(self, entries: dict[str, WordEntry] | None = None, *, source: str = "none",
                  allow_nltk: bool = True) -> None:
