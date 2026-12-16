@@ -106,6 +106,30 @@ class CoverageReport:
 
 
 @dataclass(slots=True)
+class GenOutcome:
+    """一次生成（可能含多轮修复）的结果。history 每轮一条，便于事后看退化过程。"""
+
+    article: str
+    report: "CoverageReport"
+    attempts: int = 1
+    history: list[dict[str, Any]] = field(default_factory=list)
+    model: str = ""
+    backend: str = ""
+
+    @property
+    def passed(self) -> bool:
+        return not self.report.miss
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "article": self.article,
+            "report": self.report.to_dict(),
+            "attempts": self.attempts,
+            "history": list(self.history),
+        }
+
+
+@dataclass(slots=True)
 class GenRecord:
     id: str
     ts: str

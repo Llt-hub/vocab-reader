@@ -14,9 +14,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import checker, config, paths, prompt_builder
+from . import checker, config, paths, prompt_builder, retry
 from .lexicon import normalize_token
-from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError
+from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError, OpenAICompatBackend
 from .models import (
     SOURCE_MANUAL,
     SOURCE_PASTE,
@@ -59,19 +59,38 @@ def make_pack(words: list[str], source: str, *, date: str) -> VocabPack:
 def build_backend(name: str, cfg: config.LLMConfig) -> LLMBackend:
     if name == config.BACKEND_DEMO:
         return DemoStaticBackend()
+    if name == config.BACKEND_OPENAI:
+        return OpenAICompatBackend(cfg)
     raise CliError(
-        f"后端 {name!r} 还没实现（当前只有 demo_static）。"
-        "真实 API 后端在下一个块接入，见 NEXT.md。"
+        f"后端 {name!r} 还没实现。当前可用：{config.BACKEND_DEMO}、{config.BACKEND_OPENAI}。"
     )
 
 
-def generate(pack: VocabPack, params: GenParams, backend: LLMBackend, *, timeout: float) -> tuple[ChatResult, object]:
-    messages = prompt_builder.build(pack, params)
-    result = backend.chat(messages, timeout=timeout)
-    return result, checker.coverage(result.text, pack)
+def resolve_config(name: str) -> config.LLMConfig:
+    """demo_static 不需要配置；其余后端在这里就把配置错误暴露出来，不等到生成时。"""
+    if name == config.BACKEND_DEMO:
+        return config.LLMConfig(backend=config.BACKEND_DEMO)
+    try:
+        cfg = config.load_config()
+        # 命令行显式指定了后端，就覆盖文件里的默认值，避免两处打架；覆盖后重新校验一遍
+        cfg.backend = name
+        return config.validate(cfg)
+    except config.ConfigError as exc:
+        raise CliError(f"配置有问题：{exc}") from exc
 
 
-def render_markdown(record: GenRecord, *, note: str) -> str:
+def generate(
+    pack: VocabPack,
+    params: GenParams,
+    backend: LLMBackend,
+    *,
+    timeout: float = 60.0,
+    max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
+):
+    return retry.generate(pack, params, backend, max_attempts=max_attempts, timeout=timeout)
+
+
+def render_markdown(record: GenRecord, *, note: str, history: list[dict] | None = None) -> str:
     total = len(record.pack.words)
     hit = total - len(record.missed)
     lines = [
@@ -81,8 +100,16 @@ def render_markdown(record: GenRecord, *, note: str) -> str:
         f"- 后端：{record.backend} / {record.model}",
         f"- 覆盖率：{record.coverage:.0%}（{hit}/{total}）",
         f"- 缺失词：{'、'.join(record.missed) if record.missed else '无'}",
+        f"- 生成轮数：{record.attempts}",
         f"- 参数：level={record.params.level}，genre={record.params.genre}",
         f"- 词表：{', '.join(record.pack.words)}",
+    ]
+    if history:
+        trail = "；".join(
+            f"第{h['attempt']}轮 {h.get('kind', '')} {h['rate']:.0%}" for h in history
+        )
+        lines.append(f"- 过程：{trail}")
+    lines += [
         "",
         "## 正文",
         "",
@@ -112,6 +139,7 @@ def run(
     genre: str = "说明",
     backend_name: str = config.BACKEND_DEMO,
     records_dir: Path | None = None,
+    max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
 ) -> tuple[GenRecord, Path, str]:
     now = datetime.now()
     words, source = parse_words(words_spec)
@@ -122,15 +150,20 @@ def run(
     except ValueError as exc:
         raise CliError(str(exc)) from exc
 
-    cfg = config.LLMConfig(backend=backend_name)
+    cfg = resolve_config(backend_name)
     backend = build_backend(backend_name, cfg)
 
     diagnosis = backend.probe()
     if not diagnosis.ok:
         raise CliError(diagnosis.describe())
 
-    result, report = generate(pack, params, backend, timeout=60.0)
-    article = result.text
+    try:
+        outcome = generate(pack, params, backend, max_attempts=max_attempts)
+    except LLMError as exc:
+        raise CliError(str(exc)) from exc
+
+    article = outcome.article
+    report = outcome.report
     if not article.strip():
         raise CliError("后端返回了空正文。若用的是离线示例，检查 examples/ 里的文件是否为空。")
 
@@ -143,11 +176,11 @@ def run(
         article=article,
         coverage=report.rate,
         missed=list(report.miss),
-        attempts=1,
-        model=result.model or backend.name,
-        backend=result.backend or backend.name,
+        attempts=outcome.attempts,
+        model=outcome.model,
+        backend=outcome.backend,
     )
-    text = render_markdown(record, note=note)
+    text = render_markdown(record, note=note, history=outcome.history)
     path = save_markdown(text, records_dir=records_dir)
     return record, path, note
 
@@ -161,8 +194,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--level", "-l", default="AUTO", help="AUTO（默认，不约束水平）/ CET4 / CET6")
     p.add_argument("--genre", "-g", default="说明", help="文体：说明 / 叙事 / 议论 …")
     p.add_argument(
-        "--backend", "-b", default=config.BACKEND_DEMO, choices=[config.BACKEND_DEMO],
-        help="LLM 后端（目前只有 demo_static，离线示例，不发请求）",
+        "--backend", "-b", default=config.BACKEND_DEMO,
+        choices=[config.BACKEND_DEMO, config.BACKEND_OPENAI],
+        help="demo_static（默认，离线示例，不发请求）/ openai_compat（真实 API，需配置密钥）",
+    )
+    p.add_argument(
+        "--max-attempts", "-a", type=int, default=retry.DEFAULT_MAX_ATTEMPTS,
+        help=f"最多生成几轮（含首次），默认 {retry.DEFAULT_MAX_ATTEMPTS}",
     )
     return p
 
@@ -171,7 +209,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         record, path, note = run(
-            args.words, level=args.level, genre=args.genre, backend_name=args.backend
+            args.words,
+            level=args.level,
+            genre=args.genre,
+            backend_name=args.backend,
+            max_attempts=args.max_attempts,
         )
     except CliError as exc:
         print(f"出错了：{exc}", file=sys.stderr)
@@ -186,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"来源：{note}")
     print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
     print(f"缺失词：{'、'.join(record.missed) if record.missed else '无'}")
+    print(f"生成轮数：{record.attempts}")
     print(f"已保存：{path}")
     return 0
 

@@ -29,12 +29,22 @@ class Diagnosis:
 
 
 class LLMError(Exception):
-    def __init__(self, kind: str, message_zh: str, next_action: str = "", raw: str = "") -> None:
+    def __init__(
+        self,
+        kind: str,
+        message_zh: str,
+        next_action: str = "",
+        raw: str = "",
+        *,
+        retryable: bool = False,
+    ) -> None:
         super().__init__(message_zh)
         self.kind = kind
         self.message_zh = message_zh
         self.next_action = next_action
         self.raw = raw
+        # 只有网络层/限流这类"换一次可能就好了"的才置 True；配置类错误重试无意义（04 §6.4）
+        self.retryable = retryable
 
     def __str__(self) -> str:
         return f"[{self.kind}] {self.message_zh} {self.next_action}".strip()

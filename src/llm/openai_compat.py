@@ -1,0 +1,209 @@
+"""OpenAI 兼容后端（04 §6.2）。
+
+只依赖最小公共约定：POST {base_url}/chat/completions、choices[0].message.content。
+不假设厂商特性，不内置价目表，不打印密钥。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import requests
+
+from .. import config
+from .base import ChatResult, Diagnosis, LLMError
+
+KIND_TIMEOUT = "E_TIMEOUT"
+KIND_NET = "E_NET"
+KIND_AUTH = "E_AUTH"
+KIND_NOT_FOUND = "E_NOT_FOUND"
+KIND_QUOTA = "E_QUOTA"
+KIND_BAD_REQUEST = "E_BAD_REQUEST"
+KIND_SERVER = "E_SERVER"
+KIND_NOT_JSON = "E_NOT_JSON"
+KIND_SHAPE = "E_SHAPE"
+KIND_EMPTY = "E_EMPTY"
+
+
+def redact(text: str, secret: str) -> str:
+    """任何要展示或落盘的文本，先过一遍这个。密钥不得出现在错误信息里（02 §1.3）。"""
+    if not secret:
+        return text
+    return text.replace(secret, "***")
+
+
+def _snippet(text: str, secret: str, limit: int = 200) -> str:
+    return redact(" ".join((text or "").split()), secret)[:limit]
+
+
+class OpenAICompatBackend:
+    name = config.BACKEND_OPENAI
+
+    def __init__(self, cfg: config.LLMConfig, *, session: requests.Session | None = None) -> None:
+        self.cfg = cfg
+        self.base_url = cfg.base_url.rstrip("/")
+        self.model = cfg.model
+        self.timeout = cfg.timeout
+        self.session = session or requests.Session()
+
+    @property
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.cfg.api_key}",
+            "Content-Type": "application/json",
+        }
+
+    def _http_error(self, resp: requests.Response) -> LLMError:
+        code = resp.status_code
+        body = _snippet(resp.text, self.cfg.api_key)
+        if code in (401, 403):
+            return LLMError(
+                KIND_AUTH,
+                f"密钥无效或没有权限（HTTP {code}）。",
+                f"重新去控制台复制一次 api_key；确认 {self.base_url} 与这个 key 是同一家服务商。",
+                raw=body,
+            )
+        if code == 404:
+            return LLMError(
+                KIND_NOT_FOUND,
+                f"地址或模型名不存在（HTTP 404）。",
+                f"检查 base_url 是否要带 /v1，以及 model 是否为 {self.model!r}；"
+                "有的服务商把「模型不存在」也报成 404。",
+                raw=body,
+            )
+        if code == 429:
+            return LLMError(
+                KIND_QUOTA,
+                "被限流或额度不足（HTTP 429）。",
+                "先看服务商控制台的余额与限流记录；等一会儿再试，或换一个模型。",
+                raw=body,
+                retryable=True,
+            )
+        if code == 400:
+            return LLMError(
+                KIND_BAD_REQUEST,
+                f"请求被拒绝（HTTP 400）。",
+                "常见原因是模型名不对、该模型不支持当前参数，或内容触发了审核。",
+                raw=body,
+            )
+        if code >= 500:
+            return LLMError(
+                KIND_SERVER,
+                f"服务端故障（HTTP {code}）。",
+                "这是对方的问题，不是你的配置。稍后重试；持续失败就去服务商状态页看。",
+                raw=body,
+                retryable=True,
+            )
+        return LLMError(
+            KIND_SERVER,
+            f"未识别的 HTTP {code}。",
+            "把下面的原文连同服务商名、状态码一起搜索，或提 issue。",
+            raw=body,
+        )
+
+    def _post(self, path: str, payload: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+        url = f"{self.base_url}{path}"
+        try:
+            resp = self.session.post(url, json=payload, headers=self._headers, timeout=timeout)
+        except requests.Timeout as exc:
+            raise LLMError(
+                KIND_TIMEOUT,
+                f"请求超时（{timeout:.0f} 秒）。",
+                "网络慢或模型响应慢，可调大 timeout 再试；长文章更容易超时。",
+                raw=str(exc),
+                retryable=True,
+            ) from exc
+        except requests.RequestException as exc:
+            raise LLMError(
+                KIND_NET,
+                f"连不上 {self.base_url}。",
+                "检查网络、代理与 base_url 拼写；公司网络可能拦了 api 域名。",
+                raw=str(exc),
+                retryable=True,
+            ) from exc
+
+        if resp.status_code >= 400:
+            raise self._http_error(resp)
+
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise LLMError(
+                KIND_NOT_JSON,
+                "对方返回的不是 JSON。",
+                "多半是 base_url 指错了地方（例如指到了网页而不是 API）。",
+                raw=_snippet(resp.text, self.cfg.api_key),
+            ) from exc
+
+    def chat(self, messages: list[dict], *, timeout: float = 0.0) -> ChatResult:
+        payload = {"model": self.model, "messages": messages, "stream": False}
+        data = self._post("/chat/completions", payload, timeout=timeout or self.timeout)
+
+        try:
+            text = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError(
+                KIND_SHAPE,
+                "返回结构不符合 chat/completions 约定。",
+                "确认 base_url 指向的是 OpenAI 兼容接口，而不是别的服务。",
+                raw=_snippet(str(data), self.cfg.api_key),
+            ) from exc
+
+        if not isinstance(text, str) or not text.strip():
+            raise LLMError(
+                KIND_EMPTY,
+                "对方返回了空正文。",
+                "可能是触发了内容审核，或该模型只返回了工具调用。换个说法或换模型再试。",
+                raw=_snippet(str(data), self.cfg.api_key),
+            )
+
+        return ChatResult(
+            text=text.strip(),
+            backend=self.name,
+            model=str(data.get("model") or self.model),
+            usage=data.get("usage") if isinstance(data.get("usage"), dict) else {},
+        )
+
+    def probe(self) -> Diagnosis:
+        """GET /models 探活，几乎不耗 tokens；不支持该端点时降级为一次极短 chat（04 §6.3）。"""
+        try:
+            resp = self.session.get(
+                f"{self.base_url}/models",
+                headers=self._headers,
+                timeout=min(self.timeout, 15.0),
+            )
+        except requests.RequestException as exc:
+            return Diagnosis(
+                ok=False,
+                kind=KIND_NET,
+                message_zh=f"连不上 {self.base_url}。",
+                next_action="检查网络与 base_url 拼写。",
+                raw=str(exc),
+            )
+
+        if resp.status_code == 200:
+            return Diagnosis(ok=True, message_zh=f"连接正常：{self.base_url}（{self.model}）")
+        if resp.status_code in (404, 405, 501):
+            return self._probe_by_chat()
+        err = self._http_error(resp)
+        return Diagnosis(ok=False, kind=err.kind, message_zh=err.message_zh,
+                         next_action=err.next_action, raw=err.raw)
+
+    def _probe_by_chat(self) -> Diagnosis:
+        try:
+            data = self._post(
+                "/chat/completions",
+                {"model": self.model, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1},
+                timeout=min(self.timeout, 20.0),
+            )
+        except LLMError as exc:
+            return Diagnosis(ok=False, kind=exc.kind, message_zh=exc.message_zh,
+                             next_action=exc.next_action, raw=exc.raw)
+        if "choices" not in data:
+            return Diagnosis(
+                ok=False,
+                kind=KIND_SHAPE,
+                message_zh="这个地址不像 OpenAI 兼容接口。",
+                next_action="base_url 通常需要以 /v1 结尾，参考服务商文档。",
+            )
+        return Diagnosis(ok=True, message_zh=f"连接正常（/models 不可用，已用最小请求验证）：{self.model}")

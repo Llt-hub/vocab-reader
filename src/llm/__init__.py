@@ -2,5 +2,13 @@
 
 from .base import ChatResult, Diagnosis, LLMBackend, LLMError
 from .demo_static import DemoStaticBackend
+from .openai_compat import OpenAICompatBackend
 
-__all__ = ["ChatResult", "Diagnosis", "LLMBackend", "LLMError", "DemoStaticBackend"]
+__all__ = [
+    "ChatResult",
+    "Diagnosis",
+    "LLMBackend",
+    "LLMError",
+    "DemoStaticBackend",
+    "OpenAICompatBackend",
+]
