@@ -57,7 +57,14 @@ class DemoStaticBackend:
                 return [normalize_token(w) for w in found if normalize_token(w)]
         return []
 
-    def chat(self, messages: list[dict], *, timeout: float = 60.0) -> ChatResult:
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        timeout: float = 60.0,
+        on_delta=None,
+    ) -> ChatResult:
+        # 离线示例没有"边生成边出字"这回事，忽略 on_delta，交给调用方一次性打印
         items = self._load()
         if not items:
             raise LLMError(

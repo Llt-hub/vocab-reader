@@ -87,13 +87,15 @@ def main() -> int:
     print("  [ok] system 与 user 两处都写了「宁可不写也不要硬塞」")
 
     print("9) 篇幅不设硬区间，显式值才生效")
-    assert "以说清楚为准" in prompt_builder.build(pack, default_params)[1]["content"]
-    print("  [ok] 默认给宽松提示，不是硬指标")
+    default_user = prompt_builder.build(pack, default_params)[1]["content"]
+    assert "不设字数上限" in default_user and "不少于约 150 词" in default_user
+    assert "350" not in default_user, "不该再把上限写进 prompt：上限会逼模型压缩内容"
+    print("  [ok] 默认不设上限、只留 150 词地板，不再给 350 词上限")
     ranged = prompt_builder.build(pack, GenParams(length_min=300, length_max=200))[1]["content"]
     assert "200–300 词" in ranged
     print("  [ok] 显式 length 生效，且上下限颠倒会自动纠正")
-    assert PROMPT_VERSION == "2"
-    print(f"  [ok] PROMPT_VERSION={PROMPT_VERSION}")
+    assert PROMPT_VERSION == "3"
+    print(f"  [ok] PROMPT_VERSION={PROMPT_VERSION}（改 prompt 必升版本，旧缓存不能冒充新结果）")
 
     print("10) 空词表与空缺失词")
     for bad in (lambda: prompt_builder.build(pack_of([]), default_params),

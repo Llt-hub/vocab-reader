@@ -24,6 +24,7 @@ ENV_MAP = {
     "VOCAB_READER_MODEL": "model",
     "VOCAB_READER_API_KEY": "api_key",
     "VOCAB_READER_PROVIDER": "provider",
+    "VOCAB_READER_REASONING_EFFORT": "reasoning_effort",
 }
 DEFAULT_BASE_URLS = {
     BACKEND_OLLAMA: "http://localhost:11434",
@@ -49,13 +50,17 @@ class LLMConfig:
     model: str = ""
     api_key: str = ""
     timeout: float = 60.0
-    # 默认显式给 4096：2026-12 实测 DeepSeek / Kimi / MiniMax 默认均开思考链，
+    # 默认显式给 8192：2026-12 实测 DeepSeek / Kimi / MiniMax 默认均开思考链，
     # 不传这个字段时平台默认上限会被思考内容吃光，正文返回空（表现为 E_EMPTY，
-    # 很容易被误判成模型不会写）。显式上限只在真用到时才计费，调大没有成本。
+    # 很容易被误判成模型不会写）。20 个目标词的一次生成，思考+正文实测要 2400–3000 token，
+    # 8192 留足余量；显式上限只在真用到时才计费，调大没有成本。
     # 填 0 表示不发送该字段，交给平台默认。
-    max_tokens: int = 4096
+    max_tokens: int = 8192
     # None 表示不发送，用平台默认温度
     temperature: float | None = None
+    # 思考链档位。空字符串 = 不发这个字段，用平台默认（多数模型默认就开思考）。
+    # DeepSeek 实测：none 时首字 1.7s / 整篇 4.1s，默认要 11.7s / 13.2s——耗时几乎全在思考上。
+    reasoning_effort: str = ""
     # 默认用哪一家。[llm] provider = "deepseek" 时，地址/密钥/模型从 [provider.deepseek] 取。
     # 这样用户不必在 [llm] 里重复抄一遍密钥，也避免两处不一致。
     provider: str = ""
@@ -78,6 +83,7 @@ class Provider:
     model: str = ""
     max_tokens: int | None = None
     temperature: float | None = None
+    reasoning_effort: str = ""
 
 
 def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
@@ -112,12 +118,12 @@ def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
                 f"[provider.{name}] 填了 api_key 但没有 base_url。",
                 "补上这家服务商的接口地址，大多数以 /v1 结尾。",
             )
-        for attr, cast in (("max_tokens", int), ("temperature", float)):
+        for attr, cast in (("max_tokens", int), ("temperature", float), ("reasoning_effort", str)):
             value = section.get(attr)
             if value is None or value == "":
                 continue
             try:
-                setattr(item, attr, cast(value))
+                setattr(item, attr, cast(value) if cast is not str else str(value).strip())
             except (TypeError, ValueError):
                 raise ConfigError(
                     f"[provider.{name}] 的 {attr} 必须是数字。", f"当前值：{value!r}"
@@ -155,6 +161,7 @@ def load_config(
         model=str(section.get("model", "")).strip(),
         api_key=str(section.get("api_key", "")).strip(),
         provider=str(section.get("provider", "")).strip(),
+        reasoning_effort=str(section.get("reasoning_effort", "")).strip(),
     )
     if "timeout" in section:
         try:
@@ -216,6 +223,8 @@ def apply_provider(
         cfg.max_tokens = picked.max_tokens
     if picked.temperature is not None:
         cfg.temperature = picked.temperature
+    if picked.reasoning_effort:
+        cfg.reasoning_effort = picked.reasoning_effort
     return cfg
 
 

@@ -37,6 +37,7 @@ data/cache/
 *.log
 *.tmp
 log/
+tests/.tmp_records/
 .DS_Store
 Thumbs.db
 

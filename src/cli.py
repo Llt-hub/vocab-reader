@@ -123,8 +123,18 @@ def generate(
     *,
     timeout: float = 60.0,
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
+    on_delta=None,
+    on_round=None,
 ):
-    return retry.generate(pack, params, backend, max_attempts=max_attempts, timeout=timeout)
+    return retry.generate(
+        pack,
+        params,
+        backend,
+        max_attempts=max_attempts,
+        timeout=timeout,
+        on_delta=on_delta,
+        on_round=on_round,
+    )
 
 
 def render_markdown(record: GenRecord, *, note: str, history: list[dict] | None = None) -> str:
@@ -184,6 +194,8 @@ def run(
     max_attempts: int = retry.DEFAULT_MAX_ATTEMPTS,
     provider: str = "",
     model: str = "",
+    on_delta=None,
+    on_round=None,
 ) -> tuple[GenRecord, Path, str]:
     now = datetime.now()
     words, source = parse_words(words_spec)
@@ -203,7 +215,16 @@ def run(
         raise CliError(diagnosis.describe())
 
     try:
-        outcome = generate(pack, params, backend, max_attempts=max_attempts)
+        # 离线示例没有流式可言，仍然一次性返回，随后由 main 整段打印
+        live = backend.name != config.BACKEND_DEMO
+        outcome = generate(
+            pack,
+            params,
+            backend,
+            max_attempts=max_attempts,
+            on_delta=on_delta if live else None,
+            on_round=on_round if live else None,
+        )
     except LLMError as exc:
         raise CliError(str(exc)) from exc
 
@@ -339,6 +360,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--models-file", type=Path, default=None,
         help=f"候选清单路径，默认 {paths.MODELS_FILE.name}",
     )
+    p.add_argument(
+        "--no-stream", action="store_true",
+        help="不要边生成边打印，等整篇回来再显示（脚本调用、看完整结构时更方便）",
+    )
     return p
 
 
@@ -362,6 +387,20 @@ def main(argv: list[str] | None = None) -> int:
         print("注意：覆盖率只能证明词都用上了，读起来自不自然要你自己读几篇。")
         return 0
 
+    streamed = {"on": False}
+
+    def on_round(attempt: int, kind: str) -> None:
+        if attempt == 1:
+            print("生成中：正文一到就打出来（前面这段等待是模型在打草稿）…")
+            print()
+        else:
+            print(f"\n\n—— 第 {attempt} 轮：补缺失词，重写全文 ——\n")
+
+    def on_delta(piece: str) -> None:
+        streamed["on"] = True
+        sys.stdout.write(piece)
+        sys.stdout.flush()
+
     try:
         record, path, note = run(
             args.words,
@@ -371,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
             max_attempts=args.max_attempts,
             provider=args.provider,
             model=args.model,
+            on_delta=None if args.no_stream else on_delta,
+            on_round=None if args.no_stream else on_round,
         )
     except CliError as exc:
         print(f"出错了：{exc}", file=sys.stderr)
@@ -379,8 +420,13 @@ def main(argv: list[str] | None = None) -> int:
     total = len(record.pack.words)
     hit = total - len(record.missed)
     print()
-    print(record.article.strip())
-    print()
+    if streamed["on"]:
+        if record.attempts > 1:
+            print("（上面最后一版是修补后的最终稿，前几稿已作废）")
+        print()
+    else:
+        print(record.article.strip())
+        print()
     print("—" * 40)
     print(f"来源：{note}")
     print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")

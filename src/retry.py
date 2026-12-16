@@ -12,12 +12,14 @@ import time
 from typing import Callable
 
 from . import checker, prompt_builder
-from .llm.base import ChatResult, LLMBackend, LLMError
+from .llm.base import ChatResult, DeltaCallback, LLMBackend, LLMError
 from .models import GenOutcome, GenParams, VocabPack
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_NETWORK_RETRIES = 2
 BACKOFF_BASE = 1.0
+
+RoundCallback = Callable[[int, str], None]
 
 
 def _chat(
@@ -27,11 +29,12 @@ def _chat(
     timeout: float,
     network_retries: int,
     sleep: Callable[[float], None],
+    on_delta: DeltaCallback | None = None,
 ) -> ChatResult:
     last: LLMError | None = None
     for i in range(network_retries + 1):
         try:
-            return backend.chat(messages, timeout=timeout)
+            return backend.chat(messages, timeout=timeout, on_delta=on_delta)
         except LLMError as exc:
             if not exc.retryable or i >= network_retries:
                 raise
@@ -49,18 +52,27 @@ def generate(
     timeout: float = 60.0,
     network_retries: int = DEFAULT_NETWORK_RETRIES,
     sleep: Callable[[float], None] = time.sleep,
+    on_delta: DeltaCallback | None = None,
+    on_round: RoundCallback | None = None,
 ) -> GenOutcome:
+    """on_delta 收正文增量（流式），on_round 每轮开始时通知一次 (第几轮, draft/repair)。
+
+    两者都只为界面服务，不影响判定逻辑；传 None 就是原来的整段返回。
+    """
     if not pack.words:
         raise ValueError("词表为空，无法生成。")
     if max_attempts < 1:
         raise ValueError("max_attempts 至少为 1。")
 
+    if on_round:
+        on_round(1, "draft")
     result = _chat(
         backend,
         prompt_builder.build(pack, params),
         timeout=timeout,
         network_retries=network_retries,
         sleep=sleep,
+        on_delta=on_delta,
     )
     text = result.text
     report = checker.coverage(text, pack)
@@ -78,12 +90,15 @@ def generate(
     attempts = 1
     while report.rate < params.min_coverage and report.miss and attempts < max_attempts:
         attempts += 1
+        if on_round:
+            on_round(attempts, "repair")
         result = _chat(
             backend,
             prompt_builder.build_repair(pack, params, text, report.miss),
             timeout=timeout,
             network_retries=network_retries,
             sleep=sleep,
+            on_delta=on_delta,
         )
         text = result.text
         report = checker.coverage(text, pack)

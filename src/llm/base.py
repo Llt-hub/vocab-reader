@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
+
+# 流式回调：每收到一小段正文就调一次。给 None 表示不要流式（横评、脚本场景都走这条）
+DeltaCallback = Callable[[str], None]
 
 
 @dataclass(slots=True)
@@ -60,6 +63,12 @@ class LLMError(Exception):
 class LLMBackend(Protocol):
     name: str
 
-    def chat(self, messages: list[dict], *, timeout: float = 60.0) -> ChatResult: ...
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        timeout: float = 60.0,
+        on_delta: DeltaCallback | None = None,
+    ) -> ChatResult: ...
 
     def probe(self) -> Diagnosis: ...

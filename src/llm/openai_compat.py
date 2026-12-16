@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import requests
 
 from .. import config
-from .base import ChatResult, Diagnosis, LLMError
+from .base import ChatResult, DeltaCallback, Diagnosis, LLMError
 
 KIND_TIMEOUT = "E_TIMEOUT"
 KIND_NET = "E_NET"
@@ -45,6 +46,8 @@ class OpenAICompatBackend:
         self.model = cfg.model
         self.timeout = cfg.timeout
         self.session = session or requests.Session()
+        # 有的平台不认 stream_options（会 400）。第一次遇到就把它关掉，别让整次生成失败。
+        self.stream_usage = True
 
     @property
     def _headers(self) -> dict[str, str]:
@@ -135,14 +138,35 @@ class OpenAICompatBackend:
                 raw=_snippet(resp.text, self.cfg.api_key),
             ) from exc
 
-    def chat(self, messages: list[dict], *, timeout: float = 0.0) -> ChatResult:
+    def chat(
+        self,
+        messages: list[dict],
+        *,
+        timeout: float = 0.0,
+        on_delta: DeltaCallback | None = None,
+    ) -> ChatResult:
         payload: dict[str, Any] = {"model": self.model, "messages": messages, "stream": False}
         # 只发用户显式配过的项：有的平台对多余参数直接 400
         if self.cfg.max_tokens:
             payload["max_tokens"] = self.cfg.max_tokens
         if self.cfg.temperature is not None:
             payload["temperature"] = self.cfg.temperature
-        data = self._post("/chat/completions", payload, timeout=timeout or self.timeout)
+        # 思考链档位：不填就不发，交给平台默认。实测这是耗时的大头（占 8–10 秒）。
+        if self.cfg.reasoning_effort:
+            payload["reasoning_effort"] = self.cfg.reasoning_effort
+        timeout = timeout or self.timeout
+
+        if on_delta is not None:
+            try:
+                return self._chat_stream(payload, timeout=timeout, on_delta=on_delta)
+            except LLMError as exc:
+                # 400 可能是 stream_options 引起的，而这时还没吐出任何正文，重发一次是安全的
+                if exc.kind == KIND_BAD_REQUEST and self.stream_usage:
+                    self.stream_usage = False
+                    return self._chat_stream(payload, timeout=timeout, on_delta=on_delta)
+                raise
+
+        data = self._post("/chat/completions", payload, timeout=timeout)
 
         choices = data.get("choices")
         if not choices:
@@ -169,11 +193,12 @@ class OpenAICompatBackend:
 
         if not isinstance(text, str) or not text.strip():
             reasoning = message.get("reasoning_content") or ""
+            finish = str(choice.get("finish_reason") or "")
             raise LLMError(
                 KIND_EMPTY,
                 "对方返回了空正文。",
-                "可能是触发了内容审核，或该模型只返回了工具调用。"
-                "若该模型默认开启思考链，思考 token 会吃掉 max_tokens，把 max_tokens 调大再试。",
+                f"本次 max_tokens={self.cfg.max_tokens}，finish_reason={finish or '空'}。"
+                "该模型默认开启思考链，思考 token 会吃掉 max_tokens——把它调大（8192 起）再试。",
                 raw=f"思考内容 {len(reasoning)} 字；{_snippet(str(data), self.cfg.api_key)}",
                 retryable=True,
             )
@@ -184,6 +209,105 @@ class OpenAICompatBackend:
             model=str(data.get("model") or self.model),
             usage=data.get("usage") if isinstance(data.get("usage"), dict) else {},
             finish_reason=str(choice.get("finish_reason") or ""),
+        )
+
+    def _chat_stream(
+        self, payload: dict[str, Any], *, timeout: float, on_delta: DeltaCallback
+    ) -> ChatResult:
+        """流式生成：边收边回调，最后仍然返回完整正文。
+
+        只认 SSE 的 `data: {...}` 行；`[DONE]` 结束。思考链（reasoning_content）不回调，
+        否则屏幕上会先滚一大段中文提纲——用户要的是文章，不是草稿。
+        """
+        body = dict(payload, stream=True)
+        if self.stream_usage:
+            body["stream_options"] = {"include_usage": True}
+
+        try:
+            resp = self.session.post(
+                f"{self.base_url}/chat/completions",
+                json=body,
+                headers=self._headers,
+                timeout=(min(timeout, 15.0), timeout),
+                stream=True,
+            )
+        except requests.Timeout as exc:
+            raise LLMError(
+                KIND_TIMEOUT,
+                f"请求超时（{timeout:.0f} 秒）。",
+                "网络慢或模型响应慢，可调大 timeout 再试；长文章更容易超时。",
+                raw=str(exc),
+                retryable=True,
+            ) from exc
+        except requests.RequestException as exc:
+            raise LLMError(
+                KIND_NET,
+                f"连不上 {self.base_url}。",
+                "检查网络、代理与 base_url 拼写；公司网络可能拦了 api 域名。",
+                raw=str(exc),
+                retryable=True,
+            ) from exc
+
+        if resp.status_code >= 400:
+            raise self._http_error(resp)
+
+        parts: list[str] = []
+        usage: dict[str, Any] = {}
+        model = ""
+        finish = ""
+        try:
+            for raw in resp.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else raw.strip()
+                if not line.startswith("data:"):
+                    continue  # 注释行、event: 行、心跳
+                chunk_text = line[5:].strip()
+                if chunk_text == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(chunk_text)
+                except ValueError:
+                    continue
+                if chunk.get("model"):
+                    model = str(chunk["model"])
+                if isinstance(chunk.get("usage"), dict):
+                    usage = chunk["usage"]
+                for choice in chunk.get("choices") or []:
+                    if not isinstance(choice, dict):
+                        continue
+                    if choice.get("finish_reason"):
+                        finish = str(choice["finish_reason"])
+                    delta = choice.get("delta") or {}
+                    piece = delta.get("content")
+                    if isinstance(piece, str) and piece:
+                        parts.append(piece)
+                        on_delta(piece)
+        finally:
+            resp.close()
+
+        text = "".join(parts).strip()
+        if not text:
+            hint = (
+                "finish_reason=length，说明思考链把 max_tokens 用光了"
+                if finish == "length"
+                else "finish_reason 不是 length，更像是平台不支持 stream 或触发了内容审核"
+            )
+            raise LLMError(
+                KIND_EMPTY,
+                "流式返回里没有正文。",
+                f"本次 max_tokens={self.cfg.max_tokens}，{hint}。"
+                "先把它调到 8192 重试；若确认不是这个原因，再用 --no-stream 对比一次。",
+                raw=f"收到 {len(parts)} 段、finish_reason={finish or '空'}",
+                retryable=True,
+            )
+
+        return ChatResult(
+            text=text,
+            backend=self.name,
+            model=model or self.model,
+            usage=usage,
+            finish_reason=finish,
         )
 
     def probe(self) -> Diagnosis:
