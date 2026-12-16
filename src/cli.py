@@ -152,6 +152,7 @@ def render_markdown(
         "",
         f"- 来源：{note}",
         f"- 后端：{record.backend} / {record.model}",
+        *([f"- 模式：{record.mode}"] if record.mode else []),
         f"- 覆盖率：{record.coverage:.0%}（{hit}/{total}）",
         f"- 缺失词：{'、'.join(record.missed) if record.missed else '无'}",
         f"- 生成轮数：{record.attempts}",
@@ -261,6 +262,7 @@ def run(
         model=outcome.model,
         backend=outcome.backend,
         truncated_rounds=outcome.truncated_rounds,
+        mode=config.thinking_label(cfg),
     )
     text = render_markdown(record, note=note, history=outcome.history)
     path = save_markdown(text, records_dir=records_dir)
@@ -476,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
         print()
     print("—" * 40)
     print(f"来源：{note}")
+    print(f"模式：{record.mode}")
     print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
     print(f"缺失词：{'、'.join(record.missed) if record.missed else '无'}")
     print(f"生成轮数：{record.attempts}")

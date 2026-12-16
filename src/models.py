@@ -153,6 +153,8 @@ class GenRecord:
     backend: str = ""
     # 被 max_tokens 截断的轮数；>0 时界面要给一句"建议调大 max_tokens"
     truncated_rounds: int = 0
+    # 本次的速度/稳度档位（例如「快速（不开思考）」），只用于展示与回看
+    mode: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -185,6 +187,7 @@ class GenRecord:
             model=data.get("model", ""),
             backend=data.get("backend", ""),
             truncated_rounds=int(data.get("truncated_rounds", 0)),
+            mode=data.get("mode", ""),
         )
 
 

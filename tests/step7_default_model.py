@@ -41,6 +41,37 @@ def write(text: str) -> Path:
 
 
 def main() -> int:
+    print("0) 速度/稳度开关：thinking 落到 reasoning_effort")
+    fast = SECRETS.replace('model = "deepseek-flash"\n', 'model = "deepseek-flash"\nthinking = false\n')
+    cfg = config.load_config(write(fast))
+    assert cfg.thinking is False and cfg.reasoning_effort == "none", cfg.reasoning_effort
+    assert config.thinking_label(cfg) == "快速（不开思考）", config.thinking_label(cfg)
+    print(f"  [ok] thinking=false → reasoning_effort=none → {config.thinking_label(cfg)}")
+
+    stable = SECRETS.replace('model = "deepseek-flash"\n', 'model = "deepseek-flash"\nthinking = true\n')
+    cfg = config.load_config(write(stable))
+    assert cfg.thinking is True and cfg.reasoning_effort == "", repr(cfg.reasoning_effort)
+    assert config.thinking_label(cfg) == "更稳（开思考）", config.thinking_label(cfg)
+    print(f"  [ok] thinking=true → 不发该字段 → {config.thinking_label(cfg)}")
+
+    both = SECRETS.replace(
+        'model = "deepseek-flash"\n',
+        'model = "deepseek-flash"\nthinking = false\nreasoning_effort = "low"\n',
+    )
+    cfg = config.load_config(write(both))
+    assert cfg.reasoning_effort == "low", "显式 reasoning_effort 应优先于开关"
+    print("  [ok] 两个都写时以 reasoning_effort 为准（精细值不被开关悄悄覆盖）")
+
+    for bad in ('thinking = "也许"', "thinking = 2"):
+        try:
+            config.load_config(write(SECRETS.replace('model = "deepseek-flash"\n',
+                                                     f'model = "deepseek-flash"\n{bad}\n')))
+        except config.ConfigError as exc:
+            assert "true 或 false" in str(exc), exc
+        else:
+            raise AssertionError(f"{bad} 应当报错")
+    print("  [ok] 开关写错值（也许 / 2）明确报错，不会当成 True")
+
     print("1) [llm] provider 指向某家：地址/密钥/模型自动补齐")
     path = write(SECRETS)
     cfg = config.load_config(path)

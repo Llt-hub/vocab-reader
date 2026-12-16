@@ -61,6 +61,9 @@ class LLMConfig:
     # 思考链档位。空字符串 = 不发这个字段，用平台默认（多数模型默认就开思考）。
     # DeepSeek 实测：none 时首字 1.7s / 整篇 4.1s，默认要 11.7s / 13.2s——耗时几乎全在思考上。
     reasoning_effort: str = ""
+    # 给普通用户看的开关：False = 快（不发思考），True = 更稳（用平台默认，即开思考）。
+    # None = 没表态，完全交给 reasoning_effort。显式写了 reasoning_effort 时以它为准。
+    thinking: bool | None = None
     # 默认用哪一家。[llm] provider = "deepseek" 时，地址/密钥/模型从 [provider.deepseek] 取。
     # 这样用户不必在 [llm] 里重复抄一遍密钥，也避免两处不一致。
     provider: str = ""
@@ -84,6 +87,19 @@ class Provider:
     max_tokens: int | None = None
     temperature: float | None = None
     reasoning_effort: str = ""
+    thinking: bool | None = None
+
+
+def _to_bool(value: object, *, where: str) -> bool:
+    """配置文件里的开关：真/假、1/0、yes/no 都认，别的值明确报错而不是当 True。"""
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on", "是", "开"):
+        return True
+    if text in ("0", "false", "no", "off", "否", "关"):
+        return False
+    raise ConfigError(f"{where} 只能是 true 或 false。", f"当前值：{value!r}")
 
 
 def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
@@ -128,6 +144,8 @@ def load_providers(secrets_path: Path | None = None) -> dict[str, Provider]:
                 raise ConfigError(
                     f"[provider.{name}] 的 {attr} 必须是数字。", f"当前值：{value!r}"
                 ) from None
+        if section.get("thinking") is not None:
+            item.thinking = _to_bool(section["thinking"], where=f"[provider.{name}] thinking")
         providers[name] = item
     return providers
 
@@ -163,6 +181,10 @@ def load_config(
         provider=str(section.get("provider", "")).strip(),
         reasoning_effort=str(section.get("reasoning_effort", "")).strip(),
     )
+    if section.get("thinking") is not None:
+        cfg.thinking = _to_bool(section["thinking"], where="[llm] thinking")
+    if os.environ.get("VOCAB_READER_THINKING"):
+        cfg.thinking = _to_bool(os.environ["VOCAB_READER_THINKING"], where="环境变量 VOCAB_READER_THINKING")
     if "timeout" in section:
         try:
             cfg.timeout = float(section["timeout"])
@@ -225,6 +247,8 @@ def apply_provider(
         cfg.temperature = picked.temperature
     if picked.reasoning_effort:
         cfg.reasoning_effort = picked.reasoning_effort
+    if picked.thinking is not None:
+        cfg.thinking = picked.thinking
     return cfg
 
 
@@ -287,7 +311,22 @@ def validate(
             "写文章一般用 0.7–0.9；不想指定就删掉这一项，用平台默认。",
         )
 
+    # 用户层开关落到具体字段：thinking=false → 发 reasoning_effort="none"；
+    # thinking=true → 不发该字段（平台默认，DeepSeek 即开思考）。
+    # 显式写了 reasoning_effort 时以它为准，否则"精细值"会被开关悄悄覆盖，很难查。
+    if not cfg.reasoning_effort and cfg.thinking is not None:
+        cfg.reasoning_effort = "" if cfg.thinking else "none"
+
     return cfg
+
+
+def thinking_label(cfg: LLMConfig) -> str:
+    """给界面/命令行用的一句话：当前是快还是稳。"""
+    if cfg.reasoning_effort == "none":
+        return "快速（不开思考）"
+    if cfg.reasoning_effort:
+        return f"思考档位 {cfg.reasoning_effort}"
+    return "更稳（开思考）"
 
 
 def ensure_template() -> Path:
