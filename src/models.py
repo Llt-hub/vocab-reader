@@ -11,10 +11,12 @@ SOURCE_OCR = "ocr"
 SOURCE_BOOK = "book"
 SOURCE_MANUAL = "manual"
 
+LEVEL_AUTO = "AUTO"
 LEVEL_CET4 = "CET4"
 LEVEL_CET6 = "CET6"
-# 当前只开放四六级；考研等其他档位等 prompt 模板与词库就绪后再加。
-LEVELS = (LEVEL_CET4, LEVEL_CET6)
+# AUTO = 只保证文章合理，不约束水平（默认档，见 04 §14.4）。
+# 考研等其他档位等 prompt 模板与词库就绪后再加。
+LEVELS = (LEVEL_AUTO, LEVEL_CET4, LEVEL_CET6)
 
 
 @dataclass(slots=True)
@@ -55,7 +57,7 @@ class WordEntry:
 
 @dataclass(slots=True)
 class GenParams:
-    level: str = "CET6"
+    level: str = "AUTO"
     genre: str = "科普"
     target_words: int | None = None
     min_coverage: float = 0.9
@@ -69,6 +71,9 @@ class GenParams:
         if raw is None:
             raise ValueError(f"难度不能为空。当前只支持 {'、'.join(LEVELS)}。")
         normalized = str(raw).strip().upper().replace("-", "").replace(" ", "")
+        # 空白与 none/auto/不限 都视为"不约束水平"
+        if normalized in ("", "NONE", "AUTO", "ANY", "不限"):
+            normalized = LEVEL_AUTO
         if normalized not in LEVELS:
             raise ValueError(
                 f"不支持的难度：{raw!r}。当前只支持 {'、'.join(LEVELS)}，"

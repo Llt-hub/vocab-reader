@@ -1,6 +1,6 @@
-"""Prompt 渲染（04 §7）。
+"""Prompt 渲染（04 §7、§14.4）。
 
-档位是「篇幅 + 句法要求」的预设名，不是新的级别系统：难度仍由 GenParams.level 决定（04 §14.8）。
+优先级：文章合理 > 目标词覆盖 > 篇幅 > 水平。水平是可选约束，不是前提。
 改动本文件必须同时提升 PROMPT_VERSION，否则旧缓存会被当成新结果。
 """
 
@@ -8,72 +8,57 @@ from __future__ import annotations
 
 from .models import GenParams, VocabPack
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
-PRESETS: dict[str, dict] = {
-    "basic": {
-        "length": (150, 200),
-        "syntax": "以简单句为主，避免长句与多层嵌套",
-        "floor": None,
-    },
-    "standard": {
-        "length": (220, 300),
-        "syntax": "每段至少包含一个复合句",
-        "floor": 0.03,
-    },
-    "advanced": {
-        "length": (320, 450),
-        "syntax": "每段至少包含两个复合句，适度使用非谓语结构与插入语",
-        "floor": 0.12,
-    },
+LEVEL_LABEL = {
+    "AUTO": "",
+    "CET4": "四级（CET4）",
+    "CET6": "六级（CET6）",
 }
-DEFAULT_PRESET = "standard"
 
-LEVEL_LABEL = {"CET4": "四级（CET4）", "CET6": "六级（CET6）"}
+# 不设硬区间：篇幅由内容需要决定。给一个宽松提示，只防"80 词的梗概"和"为凑字注水"。
+LENGTH_HINT = "以说清楚为准，通常 150–350 词；不要为凑字数注水，也不要压缩成梗概"
 
 SYSTEM = (
     "你是一位为中文母语学习者撰写英语阅读材料的作者。\n"
+    "第一原则：读起来必须像一篇正常人写的短文——主题明确、逻辑连贯、衔接自然。\n"
+    "宁可少用一个目标词，也不要为了塞词写出别扭的句子、生硬的段落或不合常理的场景。\n"
     "硬约束：\n"
-    "1. 每个目标词都必须以给定形式或它的正常屈折变化出现在正文中，至少一次；\n"
-    "2. 不得用近义词替换目标词，不得改变词性来回避它；\n"
-    "3. 行文自然，不为了塞词而堆砌；\n"
-    "4. 只输出英文正文，不输出标题、小标题、编号、注释或任何中文解释；\n"
-    "5. 不使用 Markdown 标记，不使用列表，使用连续段落。"
+    "1. 目标词要用在该词常见、自然的搭配里，不改变词性来回避它；\n"
+    "2. 若某个目标词确实无法自然融入，宁可不写它，也不要硬塞；\n"
+    "3. 只输出英文正文，不输出标题、小标题、编号、注释或任何中文解释；\n"
+    "4. 不使用 Markdown 标记，不使用列表，使用连续段落。"
 )
-
-
-def _length(params: GenParams, preset: str) -> tuple[int, int]:
-    lo, hi = PRESETS[preset]["length"]
-    lo = params.length_min or lo
-    hi = params.length_max or hi
-    return (lo, hi) if lo <= hi else (hi, lo)
 
 
 def _word_list(pack: VocabPack) -> str:
     return "\n".join(f"{i}. {w}" for i, w in enumerate(pack.words, 1))
 
 
-def _requirements(pack: VocabPack, params: GenParams, preset: str) -> list[str]:
-    cfg = PRESETS[preset]
-    lo, hi = _length(params, preset)
-    label = LEVEL_LABEL.get(params.level, params.level)
+def _length_line(params: GenParams) -> str:
+    lo, hi = params.length_min, params.length_max
+    if lo and hi:
+        return f"篇幅：{min(lo, hi)}–{max(lo, hi)} 词。"
+    return f"篇幅：{LENGTH_HINT}。"
+
+
+def _requirements(pack: VocabPack, params: GenParams) -> list[str]:
     lines = [
-        f"难度：面向中国大学英语{label}水平的读者，词汇与句式都应落在该范围内。",
+        f"主题：从这些词义能自然共存的方向选，不要为凑词编造场景。",
         f"文体：{params.genre}。",
-        f"篇幅：{lo}–{hi} 词。",
-        f"句法：{cfg['syntax']}。",
+        _length_line(params),
+        "覆盖：尽量让每个目标词至少出现一次；做不到就少用，并以句子自然为先。",
     ]
-    if cfg["floor"]:
+    label = LEVEL_LABEL.get(params.level, params.level)
+    if label:
         lines.append(
-            f"词汇：目标词应占全文约 {cfg['floor']:.0%} 以上；"
-            "其余部分同样使用该水平的词汇，不要用初中级常用词填充。"
+            f"水平：整体词汇与句式接近中国大学英语{label}阅读，"
+            "但不得以牺牲自然度为代价——自然度与水平冲突时，选自然。"
         )
     return lines
 
 
-def build(pack: VocabPack, params: GenParams, *, preset: str = DEFAULT_PRESET) -> list[dict]:
-    if preset not in PRESETS:
-        raise ValueError(f"未知档位：{preset!r}，可用：{'、'.join(PRESETS)}")
+def build(pack: VocabPack, params: GenParams) -> list[dict]:
     if not pack.words:
         raise ValueError("词表为空，无法生成 prompt。")
 
@@ -82,9 +67,9 @@ def build(pack: VocabPack, params: GenParams, *, preset: str = DEFAULT_PRESET) -
         _word_list(pack),
         "",
         "写作要求",
-        *_requirements(pack, params, preset),
+        *_requirements(pack, params),
         "",
-        f"请写一篇包含以上全部 {len(pack.words)} 个目标词的英语短文。",
+        "请写一篇能自然容纳以上目标词的英语短文。先想清楚要讲什么，再动笔。",
     ])
     return [
         {"role": "system", "content": SYSTEM},
@@ -97,12 +82,11 @@ def build_repair(
     params: GenParams,
     article: str,
     missing: list[str],
-    *,
-    preset: str = DEFAULT_PRESET,
 ) -> list[dict]:
     """局部修复：只补缺失词所在的句子，其余尽量不动。
 
-    修完必须重新整体校验——模型可能顺手改了别处（04 §7.2 第 4 条）。
+    允许模型放弃个别无法自然融入的词——合理性优先于覆盖率。
+    修完必须重新整体校验，模型可能顺手改了别处（04 §7.2）。
     """
     if not missing:
         raise ValueError("没有缺失词，不需要修复。")
@@ -111,11 +95,13 @@ def build_repair(
         "下面这篇文章漏用了这些目标词：",
         "、".join(missing),
         "",
-        "请只修改必须修改的句子或段落，让上述词以给定形式或正常屈折变化出现；",
+        "请只修改必须修改的句子或段落，让上述词以常见自然的方式出现；",
         "其余内容尽量保持原样，不要重写全文。",
+        "如果某个词确实无法自然加入，放弃它，不要为此写坏句子。",
         "",
-        "输出要求",
-        *_requirements(pack, params, preset),
+        "写作要求",
+        *_requirements(pack, params),
+        "",
         "只输出修改后的完整正文。",
         "",
         "原文",

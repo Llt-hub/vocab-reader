@@ -63,35 +63,41 @@ def main() -> int:
     assert checker.coverage("The report is analytical.", pack_of(["analyse"])).rate == 0.0
     print("  [ok] analytical ≠ analyse")
 
-    print("6) prompt 渲染")
-    params = GenParams(level="cet6", genre="科普", min_coverage=0.9)
-    messages = prompt_builder.build(pack, params)
-    assert [m["role"] for m in messages] == ["system", "user"]
-    user = messages[1]["content"]
-    assert "1. naive" in user and "9. meaningful" in user
-    assert "六级" in user and "220–300 词" in user
-    assert "3%" in user
-    print("  [ok] 词表带序号、难度/文体/篇幅/词汇下限均渲染")
-    assert PROMPT_VERSION == "1"
+    print("6) 三档水平：AUTO 不写水平约束")
+    default_params = GenParams(genre="科普")
+    assert default_params.level == "AUTO"
+    auto_user = prompt_builder.build(pack, default_params)[1]["content"]
+    assert "水平：" not in auto_user
+    print("  [ok] 默认 AUTO → prompt 里没有水平约束")
+    for raw in ("none", "不限", "auto", " "):
+        assert GenParams(level=raw).level == "AUTO", raw
+    print("  [ok] none / 不限 / 空串 都归一到 AUTO")
+
+    print("7) 四六级是可选项，且以自然度为先")
+    cet6 = prompt_builder.build(pack, GenParams(level="cet6"))[1]["content"]
+    assert "六级（CET6）" in cet6 and "自然度与水平冲突时，选自然" in cet6
+    cet4 = prompt_builder.build(pack, GenParams(level="CET-4"))[1]["content"]
+    assert "四级（CET4）" in cet4
+    print("  [ok] 六级/四级分别渲染，并写明冲突时以自然度优先")
+
+    print("8) 合理性优先于覆盖率")
+    messages = prompt_builder.build(pack, default_params)
+    assert "宁可少用一个目标词" in messages[0]["content"]
+    assert "做不到就少用" in messages[1]["content"]
+    print("  [ok] system 与 user 两处都写了「宁可不写也不要硬塞」")
+
+    print("9) 篇幅不设硬区间，显式值才生效")
+    assert "以说清楚为准" in prompt_builder.build(pack, default_params)[1]["content"]
+    print("  [ok] 默认给宽松提示，不是硬指标")
+    ranged = prompt_builder.build(pack, GenParams(length_min=300, length_max=200))[1]["content"]
+    assert "200–300 词" in ranged
+    print("  [ok] 显式 length 生效，且上下限颠倒会自动纠正")
+    assert PROMPT_VERSION == "2"
     print(f"  [ok] PROMPT_VERSION={PROMPT_VERSION}")
 
-    print("7) 档位与参数覆盖")
-    advanced = prompt_builder.build(pack, params, preset="advanced")[1]["content"]
-    assert "320–450 词" in advanced and "12%" in advanced
-    print("  [ok] advanced 档位 → 320–450 词 / 12% 下限")
-    tail = prompt_builder.build(pack, GenParams(length_min=120, length_max=160))[1]["content"]
-    assert "120–160 词" in tail
-    print("  [ok] 显式 length_min/max 覆盖档位默认值")
-    try:
-        prompt_builder.build(pack, params, preset="nope")
-    except ValueError as exc:
-        print(f"  [ok] 未知档位被拒 → {exc}")
-    else:
-        raise AssertionError("未知档位应当报错")
-
-    print("8) 空词表与空缺失词")
-    for bad in (lambda: prompt_builder.build(pack_of([]), params),
-                lambda: prompt_builder.build_repair(pack, params, ARTICLE, [])):
+    print("10) 空词表与空缺失词")
+    for bad in (lambda: prompt_builder.build(pack_of([]), default_params),
+                lambda: prompt_builder.build_repair(pack, default_params, ARTICLE, [])):
         try:
             bad()
         except ValueError:
@@ -100,11 +106,12 @@ def main() -> int:
             raise AssertionError("应当报 ValueError")
     print("  [ok] 空词表 / 空缺失词都明确报错，不静默返回空 prompt")
 
-    print("9) 局部修复 prompt")
-    repair = prompt_builder.build_repair(pack, params, ARTICLE, ["obscure"])[1]["content"]
+    print("11) 局部修复 prompt")
+    repair = prompt_builder.build_repair(pack, default_params, ARTICLE, ["obscure"])[1]["content"]
     assert "obscure" in repair and "只修改必须修改的句子" in repair
+    assert "放弃它，不要为此写坏句子" in repair
     assert ARTICLE in repair
-    print("  [ok] 修复 prompt 带上缺失词与原文，并要求局部改动")
+    print("  [ok] 修复 prompt 带缺失词与原文，且允许放弃无法自然融入的词")
 
     print("\n全部通过")
     return 0
