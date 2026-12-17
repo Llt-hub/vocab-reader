@@ -428,6 +428,8 @@ def main() -> None:
                 f"本站共用一把 API key：每位访客每天 {limit} 篇，"
                 f"今天还剩 {max(0, limit - hosted.used(visitor))} 篇。"
             )
+            # 免费实例闲置会休眠，第一个访客要等唤醒；先把话说在前面，别让人以为坏了
+            st.caption("打不开或转圈时点一下「Yes, get this app back up!」，等半分钟再刷新即可。")
 
         if ready:
             st.success("已读到 API key，会调用真实模型。")
