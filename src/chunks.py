@@ -8,25 +8,33 @@
 
 切法是**均分**而不是「装满了再剩一点」：50 词、上限 17 时是 17/17/16，
 避免出现「17/17/16 里最后那篇只剩 5 个词」这种一头沉——词太少的那篇会碎成几句寒暄。
+同理，18 词不拆成 9/9，宁可一篇写完（每篇至少 12 词才值得拆）。
 """
 
 from __future__ import annotations
 
 # 每篇词数上限。15–20 是实测出来的窗口，取中间偏上：再少篇数就多，再多就开始堆词。
 DEFAULT_CHUNK = 17
+# 每篇的下限：低于 12 词的那篇会碎成几句寒暄（测过 10 词档，读起来像短讯）。
+# 宁可让唯一的一篇略微超过上限，也不拆出一个 9 词的小片。
+MIN_PART = 12
 
 
 def plan_sizes(n: int, chunk_size: int = DEFAULT_CHUNK) -> list[int]:
     """n 个词按上限切，返回每篇几个词（按词表顺序）。
 
     chunk_size <= 0、或 n 不超过上限时，就是一篇——不分篇时调用方拿到的仍是原来的行为。
+    若按上限拆出来的每篇不足 MIN_PART，就减少篇数（最差退回一篇），不硬拆。
     """
     if n <= 0:
         return []
     if chunk_size <= 0 or n <= chunk_size:
         return [n]
-    # 篇数向上取整，然后均分；余数分给前几篇，保证「最多差一个词」
+    # 篇数向上取整；篇数一多，单篇就短，所以往下退到"每篇至少 MIN_PART"为止
     parts = (n + chunk_size - 1) // chunk_size
+    while parts > 1 and n / parts < MIN_PART:
+        parts -= 1
+    # 余数分给前几篇，保证「最多差一个词」
     base, extra = divmod(n, parts)
     return [base + 1] * extra + [base] * (parts - extra)
 

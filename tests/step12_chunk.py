@@ -95,16 +95,20 @@ def run_with_fake(
 
 
 def main() -> int:
-    print("1) 切法：均分，不是装满再剩一点")
+    print("1) 切法：均分，不是装满再剩一点；单篇不足 12 词就不拆")
     assert chunks.plan_sizes(50, 17) == [17, 17, 16], chunks.plan_sizes(50, 17)
+    assert chunks.plan_sizes(35, 17) == [18, 17], chunks.plan_sizes(35, 17)
     assert chunks.plan_sizes(30, 17) == [15, 15], chunks.plan_sizes(30, 17)
     assert chunks.plan_sizes(25, 17) == [13, 12], chunks.plan_sizes(25, 17)
+    assert chunks.plan_sizes(24, 17) == [12, 12], chunks.plan_sizes(24, 17)
+    assert chunks.plan_sizes(20, 17) == [20], "20 词拆成 10/10 太碎，应当一篇写完"
+    assert chunks.plan_sizes(18, 17) == [18], "18 词拆成 9/9 更碎"
     assert chunks.plan_sizes(17, 17) == [17]
     assert chunks.plan_sizes(3, 17) == [3]
     assert chunks.plan_sizes(0, 17) == []
     assert chunks.plan_sizes(50, 0) == [50], "chunk_size=0 应当等于不分篇"
     assert chunks.split_words(words(5), 0) == [words(5)]
-    print("  [ok] 50→17/17/16、30→15/15、25→13/12，单篇原样返回")
+    print("  [ok] 50→17/17/16、35→18/17、30→15/15、25→13/12、20→一篇")
 
     print("2) describe：一篇时返回空串（界面就不提分篇）")
     assert chunks.describe(chunks.split_words(words(10), 17)) == ""
