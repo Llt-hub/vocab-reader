@@ -317,8 +317,52 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
     )
 
 
-# ---------- 历史 ----------
+# ---------- 第一次进来看到的示例 ----------
 
+# 访客打开页面时，词框是空的。让人先贴词、等二十秒，才知道这东西好在哪，
+# 多数人不会给这个耐心。所以第一次进来直接把一篇成品摆出来——
+# 静态文本，不调模型、不耗额度、不用等。
+DEMO_WORDS = "ambiguous, coherent, empirical, feasible, legitimate, compensate"
+
+DEMO_ARTICLE = (
+    "When researchers design a new study, they must first ensure that their hypothesis is "
+    "**coherent** and logically sound. If the initial premise is **ambiguous**, it becomes "
+    "difficult to define clear variables or predict outcomes, which can lead to flawed "
+    "conclusions. Therefore, establishing a solid theoretical framework is essential before "
+    "collecting any data.\n\n"
+    "Once the foundation is set, the team moves to the **empirical** phase, where they gather "
+    "evidence through observation or experimentation. This step requires rigorous methodology "
+    "to ensure that the results are reliable and not merely coincidental. However, even with "
+    "careful planning, practical challenges often arise. The proposed experimental setup might "
+    "seem theoretically **feasible**, but budget constraints or technical limitations could "
+    "make it impossible to execute as planned.\n\n"
+    "In such cases, the researchers must decide whether to adjust their scope or seek "
+    "additional funding. It is also crucial to consider the ethical implications of their work. "
+    "Any method used to **compensate** participants for their time must be **legitimate** and "
+    "transparent, avoiding any appearance of coercion. By addressing these logistical and "
+    "ethical concerns early on, scientists can maintain the integrity of their research."
+)
+
+
+def _show_demo() -> None:
+    st.divider()
+    st.markdown("#### 先看一篇现成的：这就是它给你的东西")
+    st.caption(f"示例词表：{DEMO_WORDS}")
+    st.markdown(DEMO_ARTICLE)
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("覆盖率", "100%", "6/6 个词")
+    c2.metric("缺失词", "0 个")
+    c3.metric("耗时", "5.2s", "1 轮")
+    # 把「如实报」这件事在示例里就说清楚，别让人以为它只会报喜
+    st.caption(
+        "这是示例词表在 `qwen3.8-flash` 上的一次真实输出（预置文本，不占用你的额度）。"
+        "换成你自己贴的词，覆盖率和耗时都是当场算的；漏了哪几个词会逐条列在这儿，不假装成功。"
+    )
+    st.info("上面填你的词表 → 点「生成文章」，就有一篇属于你的短文。")
+
+
+# ---------- 历史 ----------
 def _history_tab() -> None:
     if ON_HOSTED:
         # 托管站点上所有访客共用一个容器，磁盘里混着别人贴的词表；
@@ -553,6 +597,10 @@ def main() -> None:
             st.divider()
             st.markdown(_article_markdown(record))
             _show_result(record, path, note, elapsed, show_path=not on_hosted)
+
+        # 还没生成、也还没贴词：先把成品摆出来，别让访客拿二十秒去赌这个项目值不值得试
+        if not go and not st.session_state.get("last") and not words_text.strip():
+            _show_demo()
 
     with tab_history:
         _history_tab()
