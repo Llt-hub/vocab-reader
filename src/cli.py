@@ -16,7 +16,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import candidates, checker, config, highlight, importer, paths, pricing, prompt_builder, retry, sweep
+from . import candidates, checker, chunks, config, highlight, importer, paths, pricing, prompt_builder, retry, sweep
 from .llm import ChatResult, DemoStaticBackend, LLMBackend, LLMError, OpenAICompatBackend
 from .models import (
     SOURCE_MANUAL,
@@ -153,7 +153,6 @@ def render_markdown(
 ) -> str:
     total = len(record.pack.words)
     hit = total - len(record.missed)
-    body = highlight.mark(record.article, record.pack.words, highlight_style)
     lines = [
         f"# {record.ts[:10]} · {total} 词 · {record.params.level}",
         "",
@@ -163,6 +162,16 @@ def render_markdown(
         f"- 覆盖率：{record.coverage:.0%}（{hit}/{total}）",
         f"- 缺失词：{'、'.join(record.missed) if record.missed else '无'}",
         f"- 生成轮数：{record.attempts}",
+        # 分篇生成时，总覆盖率是几篇合起来的账；各篇自己的账放在每篇标题上，别只给一个总数
+        *(
+            [
+                f"- 分篇：{len(record.parts)} 篇（"
+                + "/".join(str(len(p["words"])) for p in record.parts)
+                + " 词）"
+            ]
+            if record.parts
+            else []
+        ),
         f"- 参数：level={record.params.level}，genre={record.params.genre}",
         f"- 词表：{', '.join(record.pack.words)}",
     ]
@@ -176,13 +185,22 @@ def render_markdown(
             f"第{h['attempt']}轮 {h.get('kind', '')} {h['rate']:.0%}" for h in history
         )
         lines.append(f"- 过程：{trail}")
-    lines += [
-        "",
-        "## 正文",
-        "",
-        body.strip(),
-        "",
-    ]
+    lines += ["", "## 正文", ""]
+    if record.parts:
+        for part in record.parts:
+            part_hit = len(part["words"]) - len(part["missed"])
+            lines += [
+                f"### 第 {part['index']} 篇 · {len(part['words'])} 词 · "
+                f"覆盖 {part['coverage']:.0%}（{part_hit}/{len(part['words'])}）",
+                "",
+                highlight.mark(part["article"], part["words"], highlight_style).strip(),
+                "",
+            ]
+    else:
+        lines += [
+            highlight.mark(record.article, record.pack.words, highlight_style).strip(),
+            "",
+        ]
     return "\n".join(lines)
 
 
@@ -211,10 +229,15 @@ def run(
     model: str = "",
     think: bool | None = None,
     min_coverage: float | None = None,
+    chunk_size: int | None = None,
     on_dropped=None,
     on_delta=None,
     on_round=None,
+    on_part=None,
 ) -> tuple[GenRecord, Path, str]:
+    """chunk_size > 0 时把词表切成每篇不超过它的小组，各篇独立生成、独立校验。
+    on_part(第几篇, 共几篇, 该篇词表) 在每篇开始前调一次，界面用它打小标题。
+    """
     now = datetime.now()
     words, source = parse_words(words_spec, on_dropped=on_dropped)
     pack = make_pack(words, source, date=now.strftime("%Y-%m-%d"))
@@ -245,19 +268,42 @@ def run(
             # 示例文本是固定的，重试只会重复同一段话，还会让人误以为模型在努力。
             # 覆盖率在 demo 下必然偏低（文本与词表无关），一次就够，告诉用户别当真。
             max_attempts = 1
-        outcome = generate(
-            pack,
-            params,
-            backend,
-            max_attempts=max_attempts,
-            on_delta=on_delta if live else None,
-            on_round=on_round if live else None,
-        )
+        groups = chunks.split_words(words, chunk_size or 0)
+        outcomes = []
+        for index, group in enumerate(groups, 1):
+            if on_part:
+                on_part(index, len(groups), group)
+            outcomes.append(
+                generate(
+                    make_pack(group, source, date=pack.batch_date),
+                    params,
+                    backend,
+                    max_attempts=max_attempts,
+                    on_delta=on_delta if live else None,
+                    on_round=on_round if live else None,
+                )
+            )
     except LLMError as exc:
         raise CliError(str(exc)) from exc
 
-    article = outcome.article
-    report = outcome.report
+    # 分篇时把几篇的账合起来算：有几篇、每篇各覆盖多少，都交给 record.parts
+    parts = []
+    if len(outcomes) > 1:
+        for index, (group, outcome) in enumerate(zip(groups, outcomes), 1):
+            parts.append(
+                {
+                    "index": index,
+                    "words": list(group),
+                    "article": outcome.article,
+                    "coverage": outcome.report.rate,
+                    "missed": list(outcome.report.miss),
+                    "attempts": outcome.attempts,
+                }
+            )
+    article = "\n\n".join(outcome.article for outcome in outcomes)
+    missed = [word for outcome in outcomes for word in outcome.report.miss]
+    hit = len(words) - len(missed)
+    coverage = hit / len(words) if words else 0.0
     if not article.strip():
         raise CliError("后端返回了空正文。若用的是离线示例，检查 examples/ 里的文件是否为空。")
 
@@ -268,16 +314,21 @@ def run(
         pack=pack,
         params=params,
         article=article,
-        coverage=report.rate,
-        missed=list(report.miss),
-        attempts=outcome.attempts,
-        model=outcome.model,
-        backend=outcome.backend,
-        truncated_rounds=outcome.truncated_rounds,
+        coverage=coverage,
+        missed=missed,
+        attempts=sum(outcome.attempts for outcome in outcomes),
+        model=outcomes[0].model,
+        backend=outcomes[0].backend,
+        truncated_rounds=sum(outcome.truncated_rounds for outcome in outcomes),
         # 离线示例不经过模型，「思考档位」对它没有意义，留空
         mode="" if backend.name == config.BACKEND_DEMO else config.thinking_label(cfg),
+        parts=parts,
     )
-    text = render_markdown(record, note=note, history=outcome.history)
+    text = render_markdown(
+        record,
+        note=note,
+        history=outcomes[0].history if len(outcomes) == 1 else None,
+    )
     path = save_markdown(text, records_dir=records_dir)
     return record, path, note
 
@@ -412,6 +463,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--min-coverage", type=float, default=None,
         help="覆盖率低于此值就补一轮，默认 0.9。想追到每个词都出现就填 1.0（可能多花一两轮）",
     )
+    p.add_argument(
+        "--chunk", type=int, default=None, metavar="N",
+        help=(
+            "分篇：每篇最多 N 个词，超过就切开发给模型，最后汇总覆盖率。"
+            "推荐 17（实测 5/5 全中、1 轮；不分篇的 50 词只有 2/3）。默认不分篇"
+        ),
+    )
     return p
 
 
@@ -443,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     streamed = {"on": False}
+    state = {"cur": 1, "total": 1}
     use_color = (not args.no_highlight) and sys.stdout.isatty()
     # 用词表在这里就要拿到，才能边流边标；先按同样的解析规则取一次
     try:
@@ -455,10 +514,19 @@ def main(argv: list[str] | None = None) -> int:
         words_for_color, "ansi" if use_color else "none"
     )
 
+    def on_part(index: int, total: int, group: list[str]) -> None:
+        # 分篇时每篇开头给一行小标题并把上一段的半个词吐完；只有一篇就不打扰
+        state.update(cur=index, total=total)
+        if total <= 1:
+            return
+        sys.stdout.write(painter.finish())
+        print(f"\n\n—— 第 {index}/{total} 篇（{len(group)} 词）：{'、'.join(group)} ——\n")
+
     def on_round(attempt: int, kind: str) -> None:
         if attempt == 1:
-            print("生成中：正文一到就打出来（前面这段等待是模型在打草稿）…")
-            print()
+            if state["total"] <= 1:
+                print("生成中：正文一到就打出来（前面这段等待是模型在打草稿）…")
+                print()
         else:
             sys.stdout.write(painter.finish())  # 把上一轮末尾没吐完的半个词吐掉
             print(f"\n\n—— 第 {attempt} 轮：补缺失词，重写全文 ——\n")
@@ -479,9 +547,11 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
             think=args.think,
             min_coverage=args.min_coverage,
+            chunk_size=args.chunk,
             on_dropped=show_dropped,
             on_delta=None if args.no_stream else on_delta,
             on_round=None if args.no_stream else on_round,
+            on_part=None if args.no_stream else on_part,
         )
     except CliError as exc:
         print(f"出错了：{exc}", file=sys.stderr)
@@ -492,9 +562,18 @@ def main(argv: list[str] | None = None) -> int:
     print()
     if streamed["on"]:
         sys.stdout.write(painter.finish())
-        if record.attempts > 1:
+        if record.attempts > 1 and not record.parts:
             print("（上面最后一版是修补后的最终稿，前几稿已作废）")
         print()
+    elif record.parts:
+        # 不分篇只有一篇，走下面的单篇分支；分篇时逐篇打印，别把几篇连成一段
+        for part in record.parts:
+            print(
+                f"—— 第 {part['index']} 篇（{len(part['words'])} 词 · 覆盖 "
+                f"{part['coverage']:.0%}）——"
+            )
+            print(highlight.mark(part["article"], part["words"], "ansi" if use_color else "none").strip())
+            print()
     else:
         print(highlight.mark(record.article, record.pack.words, "ansi" if use_color else "none").strip())
         print()
@@ -505,9 +584,13 @@ def main(argv: list[str] | None = None) -> int:
         print("      在 .streamlit/secrets.toml 填一家 api_key 后才会按你的词真的写。")
     else:
         print(f"模式：{record.mode}")
-    print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
+    if record.parts:
+        print("分篇：" + "；".join(
+            f"第{p['index']}篇 {len(p['words'])} 词 {p['coverage']:.0%}" for p in record.parts
+        ))
+    print(f"覆盖率：{record.coverage:.0%}（{hit}/{total}，分篇合计）" if record.parts else f"覆盖率：{record.coverage:.0%}（{hit}/{total}）")
     print(f"缺失词：{'、'.join(record.missed) if record.missed else '无'}")
-    print(f"生成轮数：{record.attempts}")
+    print(f"生成轮数：{record.attempts}" + ("（各篇相加）" if record.parts else ""))
     if record.truncated_rounds:
         print(f"注意：{record.truncated_rounds} 轮输出被截断（max_tokens 偏小），覆盖率偏低未必是模型的问题。")
     print(f"已保存：{path}")

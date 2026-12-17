@@ -155,6 +155,9 @@ class GenRecord:
     truncated_rounds: int = 0
     # 本次的速度/稳度档位（例如「快速（不开思考）」），只用于展示与回看
     mode: str = ""
+    # 分篇生成时每篇一条；只生成一篇时为空列表（旧记录也没有这个字段，读进来当空）
+    # 每项：{"index", "words", "article", "coverage", "missed", "attempts"}
+    parts: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -170,6 +173,8 @@ class GenRecord:
             "model": self.model,
             "backend": self.backend,
             "truncated_rounds": self.truncated_rounds,
+            "mode": self.mode,
+            "parts": [dict(p) for p in self.parts],
         }
 
     @classmethod
@@ -188,6 +193,7 @@ class GenRecord:
             backend=data.get("backend", ""),
             truncated_rounds=int(data.get("truncated_rounds", 0)),
             mode=data.get("mode", ""),
+            parts=[dict(p) for p in data.get("parts", [])],
         )
 
 

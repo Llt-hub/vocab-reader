@@ -21,7 +21,7 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import cli, candidates, config, highlight, importer, paths, pricing
+from src import chunks, cli, candidates, config, highlight, importer, paths, pricing
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -66,7 +66,7 @@ LEVEL_OPTIONS = {
     "四级（CET4）": "CET4",
     "六级（CET6）": "CET6",
 }
-GENRE_OPTIONS = ["说明", "叙事", "议论", "评论"]
+GENRE_OPTIONS = ["说明", "叙事", "议论", "评论", "对话"]
 
 SAMPLE = "ambiguous, coherent, empirical, feasible, legitimate, compensate"
 
@@ -150,6 +150,17 @@ def _money_hint(model: str) -> str:
 
 # ---------- 生成 ----------
 
+def _article_markdown(record) -> str:
+    """整篇或分篇的正文 Markdown。每篇只标自己的词表，别拿整张词表去标单篇。"""
+    if record.parts:
+        return "\n\n".join(
+            f"**第 {p['index']} 篇（{len(p['words'])} 词 · 覆盖 {p['coverage']:.0%}）**\n\n"
+            + highlight.mark(p["article"], p["words"], "markdown")
+            for p in record.parts
+        )
+    return highlight.mark(record.article, record.pack.words, "markdown")
+
+
 def _generate(
     words_text: str,
     *,
@@ -159,6 +170,7 @@ def _generate(
     provider: str,
     model: str,
     min_coverage: float,
+    chunk_size: int | None,
 ):
     """跑一次生成，边跑边把正文写进页面。返回 (record, path, note, elapsed, dropped)。"""
     dropped: list[importer.Dropped] = []
@@ -176,6 +188,14 @@ def _generate(
 
     def on_delta(piece: str) -> None:
         shown["text"] += painter.feed(piece)
+        placeholder.markdown(shown["text"])
+
+    def on_part(index: int, total: int, group: list[str]) -> None:
+        # 分篇时先落地上一篇的尾巴，再写这一篇的小标题；只有一篇就什么都不做
+        if total <= 1:
+            return
+        shown["text"] += painter.finish()
+        shown["text"] += f"\n\n**—— 第 {index}/{total} 篇（{len(group)} 词）——**\n\n"
         placeholder.markdown(shown["text"])
 
     def on_round(attempt: int, kind: str) -> None:
@@ -198,13 +218,15 @@ def _generate(
         model=model,
         think=think,
         min_coverage=min_coverage,
+        chunk_size=chunk_size,
         on_dropped=dropped.extend,
         on_delta=on_delta,
         on_round=on_round,
+        on_part=on_part,
     )
     elapsed = time.perf_counter() - started
     caption.empty()
-    placeholder.markdown(highlight.mark(record.article, record.pack.words, "markdown"))
+    placeholder.markdown(_article_markdown(record))
     return record, path, note, elapsed, dropped
 
 
@@ -217,6 +239,22 @@ def _show_result(record, path, note, elapsed: float) -> None:
     c2.metric("缺失词", f"{len(record.missed)} 个")
     c3.metric("耗时", f"{elapsed:.1f}s", f"{record.attempts} 轮")
 
+    if record.parts:
+        # 分篇时上面的大数字是几篇合起来的账，逐篇的账也得给，否则「哪篇漏了」看不出来
+        st.caption(
+            f"分篇：{len(record.parts)} 篇（"
+            + "/".join(str(len(p["words"])) for p in record.parts)
+            + " 词）｜合计覆盖 "
+            + f"{hit}/{total}"
+        )
+        for part in record.parts:
+            part_hit = len(part["words"]) - len(part["missed"])
+            mark = "✅" if not part["missed"] else "⚠️"
+            missed = "、".join(part["missed"]) if part["missed"] else "无"
+            st.caption(
+                f"{mark} 第 {part['index']} 篇：{len(part['words'])} 词，"
+                f"覆盖 {part['coverage']:.0%}（{part_hit}/{len(part['words'])}），缺失：{missed}"
+            )
     if record.missed:
         st.warning(
             "这几词这次没写进去："
@@ -275,6 +313,14 @@ def main() -> None:
         st.subheader("生成设置")
         level_label = st.selectbox("水平", list(LEVEL_OPTIONS), index=0)
         genre = st.selectbox("文体", GENRE_OPTIONS, index=0)
+        # 分篇：每篇 15–20 词时，句子才有余量，不会为了塞词把文章写成物品清单（06 §2.11.6）
+        split = st.checkbox(
+            "自动分篇（每篇约 17 词）",
+            value=True,
+            help="词多时按每篇 15–20 词切开发给模型。17 词/篇实测 5 次全中、1 轮；"
+            "同一批 50 词整篇只有 2/3 达标，而且读起来像清单。代价是篇数变多。",
+        )
+        chunk_size = chunks.DEFAULT_CHUNK if split else None
         mode_label = st.radio(
             "速度 / 稳度",
             ["快速（不开思考，约 4 秒）", "更稳（开思考，约 13 秒）"],
@@ -370,6 +416,11 @@ def main() -> None:
                 preview, dropped = [], []
             if preview:
                 st.caption(f"解析出 {len(preview)} 个词：" + "、".join(preview))
+                group_hint = chunks.describe(chunks.split_words(preview, chunk_size or 0))
+                if group_hint:
+                    st.caption(
+                        f"这次会分成 {group_hint}：每篇单独算覆盖率，最后给一个合计。"
+                    )
             if dropped:
                 st.warning(
                     f"{len(dropped)} 条没有当成目标词：\n\n"
@@ -390,6 +441,7 @@ def main() -> None:
                         provider=provider,
                         model=model,
                         min_coverage=min_coverage,
+                        chunk_size=chunk_size,
                     )
                 except cli.CliError as exc:
                     st.error(f"出错了：{exc}")
@@ -404,7 +456,7 @@ def main() -> None:
         elif st.session_state.get("last"):
             record, path, note, elapsed = st.session_state["last"]
             st.divider()
-            st.markdown(highlight.mark(record.article, record.pack.words, "markdown"))
+            st.markdown(_article_markdown(record))
             _show_result(record, path, note, elapsed)
 
     with tab_history:
