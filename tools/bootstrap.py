@@ -13,12 +13,14 @@
 设计约束：
 - 不做任何需要联网才能完成的判断：依赖装没装、venv 在不在，都本地查；
 - 不打印任何密钥：只回答「填了没填」，不回答「填的是什么」；
-- 装依赖失败时换下载源再试一次（国内直连 PyPI 经常卡住）；
+- 装依赖按「国内镜像 → 官方 PyPI」依次试，镜像之间互为备份；用户可用环境变量
+  `VR_PIP_INDEX` 指定自己的源（公司内网、或某个镜像挂了想换一个）；
 - 已经在一个 venv 里运行时不再套一层，直接用当前解释器。
 """
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -34,13 +36,34 @@ VENV_DIR = ROOT / ".venv"
 MIN_VERSION = (3, 10)  # 标准库 tomllib 是 3.11 才有的；3.10 由 pip 装 tomli 顶上
 IS_WINDOWS = sys.platform == "win32"
 
-# 先直连，失败再换国内镜像。顺序不能反：镜像可能缺少最新版本。
-PIP_INDEXES = [None, "https://pypi.tuna.tsinghua.edu.cn/simple"]
+# 下载源：国内镜像优先，官方 PyPI 放最后兜底。
+# 顺序依据（06 §2.12 实测）：直连 PyPI 在国内基本必败——files.pythonhosted.org 读超时 15 秒、
+# pypi.org 20 秒只下了 99 KB，首跑白等约 40 秒；镜像实测 4.7 MB/s。
+# 早先把「直连」放第一位是怕镜像缺少最新版本，但本项目只装 requests / streamlit / tomli
+# 三个成熟包，这个担心不成立。前四个是镜像，任一个挂了会自动换下一个。
+PIP_MIRRORS = [
+    ("清华镜像", "https://pypi.tuna.tsinghua.edu.cn/simple"),
+    ("阿里云镜像", "https://mirrors.aliyun.com/pypi/simple"),
+    ("腾讯云镜像", "https://mirrors.cloud.tencent.com/pypi/simple"),
+    ("中科大镜像", "https://pypi.mirrors.ustc.edu.cn/simple"),
+]
+PIP_OFFICIAL = ("官方 PyPI（境外）", None)
+# 想用自己的源（公司内网镜像、或某个镜像挂了想换一个）就设这个环境变量：
+#   Windows PowerShell:  $env:VR_PIP_INDEX = "https://你的镜像/simple"
+#   macOS / Linux:       export VR_PIP_INDEX=https://你的镜像/simple
+# 它会排在最前面试，失败后仍会继续走上面的镜像列表。
+INDEX_ENV = "VR_PIP_INDEX"
+# 每个源给 pip 多少耐心：单次连接/读取最多 10 秒、只重试 1 次。
+# 不设的话 pip 默认 15 秒 × 5 次重试，四个源全挂要等五分钟，看着像死机。
+PIP_TIMEOUT = "10"
+PIP_RETRIES = "1"
 
 # 补 pip 时只认镜像：官方 get-pip.py 在境外，国内实测直接连不上。
 WHEEL_INDEXES = [
     "https://pypi.tuna.tsinghua.edu.cn/simple/pip/",
     "https://mirrors.aliyun.com/pypi/simple/pip/",
+    "https://mirrors.cloud.tencent.com/pypi/simple/pip/",
+    "https://pypi.mirrors.ustc.edu.cn/simple/pip/",
     "https://pypi.org/simple/pip/",
 ]
 
@@ -189,24 +212,71 @@ def _pip_from_wheel(python: Path) -> bool:
     return False
 
 
-def install(python: Path, packages: list[str]) -> bool:
-    """装依赖。直连失败就换镜像，两个都不行才认输。
+def pip_indexes() -> list[tuple[str, str | None]]:
+    """本次按顺序要试的下载源：(给人看的名字, index-url)。None 表示不加 -i（走官方）。
 
-    注意：用户自己的 pip 可能已经配了全局镜像（pip.ini / PIP_INDEX_URL），
-    那种情况下第一条命令实际走的就是那个镜像，所以这里的措辞只说「正在安装」。
+    VR_PIP_INDEX 指定的源排第一——用户既然写了，就说明他知道自己的网络该走哪个；
+    它失败后不会直接认输，仍会继续试镜像列表，最后才是官方 PyPI。
+    """
+    plan: list[tuple[str, str | None]] = list(PIP_MIRRORS)
+    custom = os.environ.get(INDEX_ENV, "").strip()
+    if custom:
+        plan.insert(0, ("你指定的源（VR_PIP_INDEX）", custom))
+    plan.append(PIP_OFFICIAL)
+    return plan
+
+
+def install(python: Path, packages: list[str]) -> bool:
+    """装依赖：镜像 → 镜像 → … → 官方 PyPI，任一个成功就停。
+
+    两个细节是实测换来的（06 §2.12）：
+    - 每个源都带 --timeout/--retries，别让 pip 默认的「15 秒 × 5 次」把四个源拖成五分钟；
+    - 每次都把「第几个源、叫什么」打出来，用户看到进度就不会以为卡死。
+    用户自己的 pip 若配了全局镜像（pip.ini / PIP_INDEX_URL），加了 -i 时以命令行为准；
+    所以措辞只说「正在安装」，不断言实际走了哪个源。
     """
     if not ensure_pip(python):
         return False
-    for index in PIP_INDEXES:
-        cmd = [str(python), "-m", "pip", "install", "--disable-pip-version-check", *packages]
+    indexes = pip_indexes()
+    for number, (label, index) in enumerate(indexes, 1):
+        cmd = [
+            str(python), "-m", "pip", "install",
+            "--disable-pip-version-check",
+            "--timeout", PIP_TIMEOUT, "--retries", PIP_RETRIES,
+            *packages,
+        ]
         if index:
             cmd += ["-i", index]
-        say(f"  正在安装：{' '.join(packages)}（第一次会下载几十 MB，请稍等）")
+        say(
+            f"  正在安装：{' '.join(packages)}"
+            f"（第 {number}/{len(indexes)} 个源：{label}；第一次要下几十 MB，请稍等）"
+        )
         result = subprocess.run(cmd, cwd=str(ROOT))
         if result.returncode == 0:
             return True
-        say("  这次没成功，换一个下载源再试一次…")
+        say(f"  {label} 这次没成功，换下一个源…")
     return False
+
+
+def install_failed_hint(python: Path, packages: list[str]) -> list[str]:
+    """所有源都失败后要说的话：原因、怎么自己换源、以及还能找谁。
+
+    写成一个函数是为了能离线测——真正的 main() 里会先建 venv，测试不想碰那些副作用。
+    """
+    first_mirror = PIP_MIRRORS[0][1]
+    return [
+        "依赖没装上，上面几行是每个源各自失败的原因，别重复运行（结果一样）。",
+        "常见原因：没联网、公司或学校网络拦了 PyPI、需要代理。",
+        "",
+        "想换一个源再试（比如上面哪个镜像你也连不上），设一个环境变量后重新启动：",
+        f'  Windows PowerShell：$env:{INDEX_ENV} = "https://你的镜像/simple"',
+        f"  macOS / Linux：    export {INDEX_ENV}=https://你的镜像/simple",
+        "  然后重新运行启动脚本；也可以在命令里直接指定：",
+        f'  "{python}" -m pip install -i {first_mirror} {" ".join(packages)}',
+        "",
+        "不想自己查：把这一屏报错原样复制给豆包（或照 DEPLOY-WITH-AI.md 让它代装），",
+        "让它替你把这一页跑完——它只动这个目录，不需要管理员权限。",
+    ]
 
 
 def missing(python: Path, packages: list[str]) -> list[str]:
@@ -325,11 +395,8 @@ def main(argv: list[str]) -> int:
     if lacking:
         if not install(python, lacking):
             say("")
-            say("依赖没装上，上面几行就是原因，别重复运行（结果一样）。")
-            say("常见原因：没有网络、公司网络拦了 PyPI、这台机器缺 pip。")
-            say("可以手动换镜像再试一次：")
-            say(f'  "{python}" -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple \\')
-            say(f'      {" ".join(lacking)}')
+            for line in install_failed_hint(python, lacking):
+                say(line)
             return 1
     else:
         say("  依赖齐了，跳过安装")

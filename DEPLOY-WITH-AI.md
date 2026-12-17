@@ -44,7 +44,9 @@
 - 不要执行 `pip install -r requirements.txt`，直接用第 4 步的脚本；
 - 不要把你的 key 打印到聊天里，也不要把 key 写进任何会提交到 git 的文件；
 - `.streamlit/secrets.toml` 是本地私密文件，已列在 .gitignore 里，不要提交它；
-- 装依赖如果卡住，换下载源再试：`pip install -i https://pypi.tuna.tsinghua.edu.cn/simple requests streamlit`；
+- 装依赖如果卡住：脚本已经会自动换国内镜像（清华 → 阿里云 → 腾讯云 → 中科大 → 官方）。
+  四个镜像都失败，说明这台机器的网络拦了这些域名；把报错原文贴给我，或让我用
+  `$env:VR_PIP_INDEX = "https://你能连上的镜像/simple"` 换一个源再试，不要自己改项目代码；
 - 任何一步报错，先把报错原文贴给我，不要自己猜着改项目代码。
 ```
 
@@ -100,7 +102,7 @@ python tools/bootstrap.py cli --words "ambiguous, coherent, empirical"
 | `Python not found` / `不是内部或外部命令` | 没装 Python，或装的时候没勾 `Add python.exe to PATH` | 重装 Python，装的时候勾上那个复选框；或直接用 `winget install Python.Python.3.13` |
 | `需要 3.10 或更新` | 装的是 3.9 或更老 | 新版和旧版可以共存，装 3.12/3.13 后再启动一次；Ubuntu 22.04 自带 3.10，本来就够 |
 | `No module named 'requests'` | 绕过启动脚本直接跑了 `python -m src.cli` | 改用 `python tools/bootstrap.py cli --words "..."`，它会先把依赖装好 |
-| 装依赖一直卡住 / 超时 | 直连 PyPI 慢 | `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple requests streamlit` |
+| 装依赖一直卡住 / 超时 | 网络到不了那几个镜像 | 脚本会自动依次试清华、阿里云、腾讯云、中科大，最后才是官方 PyPI，屏幕上会写「第几个源」。全部失败时它会提示怎么换源：设 `VR_PIP_INDEX` 指向你能连上的镜像再启动；也可以把那一屏报错发给 AI 助手，让它接着装 |
 | `ensurepip is not available`（Linux） | Ubuntu/Debian 默认不带 `python3-venv` | 正常不用管，启动脚本会自己补 pip；万一失败：`sudo apt install python3-venv python3-pip` 后再启动一次 |
 | `python3: command not found`（Linux） | 这台系统没装 python3 | `sudo apt install python3`（Ubuntu 22.04 装出来是 3.10，够用） |
 | 页面能开，但生成的文章跟词表无关 | 没填 key，走的是内置离线示例 | 填 `.streamlit/secrets.toml` 里任一家的 `api_key`；页面会明确提示「覆盖率不作数」 |
