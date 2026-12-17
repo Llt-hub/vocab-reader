@@ -600,6 +600,8 @@ def main() -> None:
 
         # 还没生成、也还没贴词：先把成品摆出来，别让访客拿二十秒去赌这个项目值不值得试
         if not go and not st.session_state.get("last") and not words_text.strip():
+            # 小屏幕上示例会落到折叠线以下，先在按钮下面给一句指路
+            st.caption("↓ 下面这篇是预置示例，不用额度、不用等：先看它给什么，再贴你自己的词。")
             _show_demo()
 
     with tab_history:
