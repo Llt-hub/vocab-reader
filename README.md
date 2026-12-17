@@ -12,7 +12,7 @@ vocab-reader 做的就是这件事：你把自己正在背的词丢进去，它�
 - **几乎不花钱**：单次约 0.6 分（0.006 元），100 篇 0.6 元——背单词的附属功能，不该比会员还贵。
 
 ```
-$ python -m src.cli --words "ambiguous, coherent, empirical, feasible, legitimate, compensate"
+$ python tools/bootstrap.py cli --words "ambiguous, coherent, empirical, feasible, legitimate, compensate"
 
 When people talk about whether a policy or a business decision actually works,
 the discussion often becomes unclear because the goals are **ambiguous**...
@@ -26,25 +26,40 @@ the discussion often becomes unclear because the goals are **ambiguous**...
 
 ## 三分钟跑通
 
-只要求 **Python 3.11+**（用到标准库 `tomllib`；实测在 3.13 与 3.14 上跑通）。**当前命令行部分只有一个第三方依赖**，就是 `requests`。
+只需要 **Python 3.11+**（用到标准库 `tomllib`；实测 3.13 / 3.14 跑通）。不需要你敲 `pip`，也不用懂虚拟环境。
+
+| 系统 | 你要做的 |
+|---|---|
+| Windows | 双击 **`启动.bat`** |
+| macOS | 双击 **`start.command`** |
+| 任意系统（终端） | `bash start.sh` |
+
+它会自己做完四件事：找 Python → 建 `.venv` → 装依赖（`requests` + `streamlit`，第一次几十 MB，需几分钟）→ 起界面。第一次跑完后，浏览器打开 <http://localhost:8501>，左边贴词、点「生成文章」就能看结果。
+
+> 没装 Python 的话，`启动.bat` 会告诉你装哪个版本，并直接打开下载页。
+> 装 Python 时记得勾 **Add python.exe to PATH**——这是唯一一个脚本没法替你做的判断。
+
+**不想自己动手？** 把 [`DEPLOY-WITH-AI.md`](DEPLOY-WITH-AI.md) 里那段话复制给你的 AI 助手，让它代劳；装完用一条命令就能核对真假：`python tools/bootstrap.py check`。
+
+**只想要命令行**（不装 Streamlit，只要 `requests`）：
 
 ```bash
-git clone <本仓库地址> vocab-reader
+python tools/bootstrap.py cli --words "ambiguous, coherent, empirical, feasible"
+```
+
+### 知道自己在做什么的人：手动装
+
+```bash
+git clone https://github.com/Llt-hub/vocab-reader.git
 cd vocab-reader
 
 python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
+.venv\Scripts\activate          # Windows；macOS / Linux 用 source .venv/bin/activate
 
-pip install requests
-
-# 第一次先不填 key 也能跑：会走内置的离线示例，用来确认环境没问题
-python -m src.cli --words "ambiguous, coherent, empirical, feasible"
+pip install -r requirements.txt   # 只有 requests 与 streamlit 两项，其余是它们的依赖
 ```
 
-看到一段文章，末尾有「来源：离线示例，非本次生成 / 注意：覆盖率不作数」，就说明装好了。示例是固定文本、与你的词表无关，只用来验证链路；填了 key 才会真的按你的词写。
+`requirements.txt` 刻意只列这两项。**不要**把自己环境的 `pip freeze` 提交上去——那会把 pandas、numpy、pyarrow 等几十个包连版本一起钉死，首次安装从一分钟变成十几分钟，换个 Python 小版本还可能因为 wheel 不存在直接装不上。
 
 ### 接上真实模型
 
@@ -71,10 +86,11 @@ api_key = "sk-..."           # 填这里；其它段留空会被自动跳过
 
 `.streamlit/secrets.toml` 已在 `.gitignore` 里，不会被提交。
 
-### 不想开终端？有界面
+### 界面就是双击启动的那个
+
+`启动.bat` / `start.command` / `start.sh` 起来的就是界面（`streamlit run app.py`）。也可以自己起：
 
 ```bash
-pip install streamlit
 streamlit run app.py
 ```
 
@@ -130,30 +146,33 @@ streamlit run app.py
 
 ## 常用命令
 
+下面的 `vr` 指这个前缀：`python tools/bootstrap.py cli`（它会顺带保证依赖装好）。
+已经激活过 `.venv` 的人可以直接写 `python -m src.cli`，参数完全一样。
+
 ```bash
 # 出文章（零参数，边生成边打印）
-python -m src.cli --words "ambiguous, coherent, empirical"
+vr --words "ambiguous, coherent, empirical"
 
 # 直接粘一段笔记：序号、中文释义、括号、词性、音标都会被忽略
-python -m src.cli --words "1. abandon 放弃
+vr --words "1. abandon 放弃
 2) ambiguous（adj. 模糊的）
 3. coherent /kəʊˈhɪərənt/adj. 连贯的
 naive, lasting; genuine"
 
 # 从文件读词表，同一套解析
-python -m src.cli --words words.txt
+vr --words words.txt
 
 # 指定水平 / 文体
-python -m src.cli --words "..." --level CET4 --genre 叙事
+vr --words "..." --level CET4 --genre 叙事
 
 # 等整篇回来再显示（脚本里调用用这个）
-python -m src.cli --words "..." --no-stream
+vr --words "..." --no-stream
 
 # 临时换一家 / 换模型，不必改文件
-python -m src.cli --words "..." -p qwen -m qwen3.8-flash
+vr --words "..." -p qwen -m qwen3.8-flash
 
 # 每个词都必须出现
-python -m src.cli --words "..." --min-coverage 1.0
+vr --words "..." --min-coverage 1.0
 ```
 
 粘进去的笔记里如果有**词组（give up）**，会被整条丢弃而不是只取 `give`——因为只取一个词会让覆盖率虚高。丢掉的内容会在生成前打到屏幕上，带原因和行号：

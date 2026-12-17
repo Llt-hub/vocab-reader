@@ -21,6 +21,8 @@ data/*.csv
 data/records/
 data/vocab/
 data/cache/
+# 实验产物（exp_coverage 批量跑出来的文章），只在本机留档，不进版本库
+data/exp/
 !data/*.example.json
 
 # Streamlit：保留项目配置与配置模板，忽略其余运行产物与本地密钥
