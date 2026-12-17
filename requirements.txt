@@ -4,7 +4,9 @@
 # 只有界面（app.py）需要 streamlit。
 # 一键启动脚本 tools/bootstrap.py 会自动判断该装什么，不需要你手动 pip。
 
-streamlit>=1.30
+streamlit>=1.37
+# 1.37 起才有 st.context.headers：托管版靠它读转发头来认访客、按天限额。
+# 更老的版本能跑，但限额会退化成「按浏览器会话计数」（见 src/hosted.py）。
 
 # Python 3.10 没有标准库 tomllib（3.11 才有），用它顶上读 toml。
 # pip 会按解释器版本判断要不要装，3.11+ 直接跳过。

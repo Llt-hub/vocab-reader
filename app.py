@@ -21,7 +21,7 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import chunks, cli, candidates, config, highlight, importer, paths, pricing
+from src import chunks, cli, candidates, config, highlight, hosted, importer, paths, pricing
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -72,6 +72,42 @@ SAMPLE = "ambiguous, coherent, empirical, feasible, legitimate, compensate"
 
 
 # ---------- 配置相关 ----------
+
+def _secrets_raw() -> dict:
+    """托管平台给的 Secrets（本地跑时通常是空字典，读不到就当没有）。
+
+    只管「平台给了一份配置」这一种情况；本机用户填的是 `.streamlit/secrets.toml`，
+    走的是 `config` 的老路径，两者不互相干扰。
+    """
+    try:
+        return {key: st.secrets[key] for key in st.secrets}
+    except Exception:  # 没有 secrets.toml 时 Streamlit 会直接抛异常
+        return {}
+
+
+def _visitor() -> str:
+    """同一位访客尽量拿同一个标识：优先平台给的转发 IP，退到会话 id。
+
+    只存指纹——用量文件里不该出现真实地址。
+    """
+    try:
+        forwarded = str(st.context.headers.get("X-Forwarded-For", "") or "")
+        ip = forwarded.split(",")[0].strip()
+        if ip:
+            return hosted.fingerprint(ip)
+    except Exception:  # 老版本 Streamlit 没有 st.context
+        pass
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+        session_id = getattr(ctx, "session_id", "") if ctx is not None else ""
+        if session_id:
+            return hosted.fingerprint(f"session:{session_id}")
+    except Exception:
+        pass
+    return hosted.fingerprint("anonymous")
+
 
 def _providers() -> dict[str, config.Provider]:
     """secrets.toml 里已经填了 key 的几家。读坏了就让用户去修文件，不在这里吞掉。"""
@@ -305,6 +341,18 @@ def _history_tab() -> None:
 
 def main() -> None:
     st.set_page_config(page_title="vocab-reader", page_icon="📖", layout="centered")
+
+    # 托管平台（Streamlit Cloud）把密钥放在 Secrets 里，这里落成一份 secrets.toml，
+    # 让 config / cli 一行都不用改。本机已经有 secrets.toml 时这一步什么都不做。
+    raw_secrets = _secrets_raw()
+    notice = hosted.adopt_secrets(raw_secrets)
+    if "没能" in notice:
+        st.warning(notice)
+
+    on_hosted = hosted.is_hosted(raw_secrets)
+    limit = hosted.daily_limit(raw_secrets)
+    visitor = _visitor()
+
     st.title("vocab-reader")
     st.caption("把自己正在背的单词变成一篇英文短文，看看它们真的用上了几个。")
 
@@ -374,6 +422,13 @@ def main() -> None:
         else:
             st.caption("还没配任何一家 key，只能用离线示例。")
 
+        if on_hosted:
+            # 公共站点用的是项目侧那把 key，说清楚配额，别让人写到一半被拦下来
+            st.caption(
+                f"本站共用一把 API key：每位访客每天 {limit} 篇，"
+                f"今天还剩 {max(0, limit - hosted.used(visitor))} 篇。"
+            )
+
         if ready:
             st.success("已读到 API key，会调用真实模型。")
         else:
@@ -436,25 +491,33 @@ def main() -> None:
             if not words_text.strip():
                 st.error("先贴几个单词。")
             else:
-                try:
-                    record, path, note, elapsed, dropped = _generate(
-                        words_text,
-                        level=LEVEL_OPTIONS[level_label],
-                        genre=genre,
-                        think=("更稳" in mode_label),
-                        provider=provider,
-                        model=model,
-                        min_coverage=min_coverage,
-                        chunk_size=chunk_size,
+                quota = hosted.consume(visitor, limit) if on_hosted else None
+                if quota is not None and not quota.allowed:
+                    st.error(
+                        f"今天这 {limit} 篇用完了——公共站点用的是项目侧那把 key，"
+                        "所以只能限额。明天再来，或者 clone 下来填自己的 key 跑，"
+                        "README 第一节就是三分钟跑通。"
                     )
-                except cli.CliError as exc:
-                    st.error(f"出错了：{exc}")
-                except Exception as exc:  # 网络、配置之外的意外，给一条能复制的信息
-                    st.error(f"意外的错误：{exc}")
                 else:
-                    st.session_state["last"] = (record, path, note, elapsed)
-                    st.divider()
-                    _show_result(record, path, note, elapsed)
+                    try:
+                        record, path, note, elapsed, dropped = _generate(
+                            words_text,
+                            level=LEVEL_OPTIONS[level_label],
+                            genre=genre,
+                            think=("更稳" in mode_label),
+                            provider=provider,
+                            model=model,
+                            min_coverage=min_coverage,
+                            chunk_size=chunk_size,
+                        )
+                    except cli.CliError as exc:
+                        st.error(f"出错了：{exc}")
+                    except Exception as exc:  # 网络、配置之外的意外，给一条能复制的信息
+                        st.error(f"意外的错误：{exc}")
+                    else:
+                        st.session_state["last"] = (record, path, note, elapsed)
+                        st.divider()
+                        _show_result(record, path, note, elapsed)
 
         # 点过一次之后，重跑页面（比如改设置）也要能看到上一次的结果
         elif st.session_state.get("last"):
