@@ -14,15 +14,9 @@ __pycache__/
 .vscode/
 *.iml
 
-# 数据文件（词表、生成记录、词库，默认不上传）
-data/*.json
-data/*.db
-data/*.csv
-data/records/
-data/vocab/
-data/cache/
-# 实验产物（exp_coverage 批量跑出来的文章），只在本机留档，不进版本库
-data/exp/
+# 数据目录（词表、生成记录、词库、实验产物）：整目录忽略，只放行示例文件
+# 注意：只写 data/*.json 盖不住子目录，data/lexicon/lexicon.json 会漏出去
+data/*
 !data/*.example.json
 
 # Streamlit：保留项目配置与配置模板，忽略其余运行产物与本地密钥
