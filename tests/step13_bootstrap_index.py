@@ -16,6 +16,7 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +40,22 @@ class Recorder:
             returncode = code
 
         return Result()
+
+
+class FakeResp:
+    """替掉 urlopen：只回一段假脚本，不联网。"""
+
+    def __init__(self, payload: bytes) -> None:
+        self.payload = payload
+
+    def read(self) -> bytes:
+        return self.payload
+
+    def __enter__(self) -> "FakeResp":
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        return False
 
 
 def with_env(value: str | None):
@@ -151,6 +168,55 @@ def main() -> int:
     assert "PIP_INDEXES" not in text, "旧常量应已删除"
     assert "[None," not in text, "不该再把 None（直连）写在列表第一位"
     print("  [ok] 旧常量已清掉")
+
+    print("8) 补 pip：镜像 wheel 先、get-pip 兜底，兜底自己也带镜像和短超时")
+    saved = (
+        bootstrap._pip_from_wheel,
+        bootstrap._pip_from_getpip,
+        bootstrap.subprocess.run,
+        bootstrap.has_module,
+        bootstrap.urllib.request.urlopen,
+    )
+    try:
+        # 8.1 镜像 wheel 成功时，根本不该去碰 get-pip
+        called: list[str] = []
+        bootstrap.has_module = lambda python, module: False
+        bootstrap._pip_from_wheel = lambda python: True
+        bootstrap._pip_from_getpip = lambda python: called.append("getpip") or True
+        assert quiet(bootstrap.ensure_pip, Path("python")) is True
+        assert called == [], "wheel 成功了还去拉 get-pip，等于白等"
+        print("  [ok] 镜像 wheel 成功即停，get-pip 一次都不调用")
+
+        # 8.2 走 get-pip 时，命令里必须带镜像 + --timeout/--retries
+        bootstrap._pip_from_getpip = saved[1]  # 8.1 里替成了假的，这里换回真身
+        rec = Recorder([0])
+        bootstrap.subprocess.run = rec
+        bootstrap.has_module = lambda python, module: True
+        bootstrap.urllib.request.urlopen = lambda url, timeout=0: FakeResp(b"# fake get-pip")
+        assert quiet(bootstrap._pip_from_getpip, Path("python")) is True
+        assert len(rec.cmds) == 1, rec.cmds
+        cmd = rec.cmds[0]
+        assert cmd[cmd.index("--index-url") + 1] == bootstrap.PIP_MIRRORS[0][1], cmd
+        assert cmd[cmd.index("--timeout") + 1] == bootstrap.PIP_TIMEOUT, cmd
+        assert cmd[cmd.index("--retries") + 1] == bootstrap.PIP_RETRIES, cmd
+        assert not (Path(tempfile.gettempdir()) / "vr_get_pip.py").exists(), "临时脚本要删掉"
+        print(f"  [ok] get-pip 也带 -i {bootstrap.PIP_MIRRORS[0][1]} 和 --timeout {bootstrap.PIP_TIMEOUT}")
+
+        # 8.3 兜底不该自己也变成五分钟：只试 GETPIP_ATTEMPTS 个源
+        rec = Recorder([1, 1, 1, 1, 1])
+        bootstrap.subprocess.run = rec
+        bootstrap.has_module = lambda python, module: False
+        assert quiet(bootstrap._pip_from_getpip, Path("python")) is False
+        assert len(rec.cmds) == bootstrap.GETPIP_ATTEMPTS, len(rec.cmds)
+        print(f"  [ok] 兜底最多试 {bootstrap.GETPIP_ATTEMPTS} 个源就收手")
+    finally:
+        (
+            bootstrap._pip_from_wheel,
+            bootstrap._pip_from_getpip,
+            bootstrap.subprocess.run,
+            bootstrap.has_module,
+            bootstrap.urllib.request.urlopen,
+        ) = saved
 
     print("\n全部通过")
     return 0

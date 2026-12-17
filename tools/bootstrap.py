@@ -57,6 +57,8 @@ INDEX_ENV = "VR_PIP_INDEX"
 # 不设的话 pip 默认 15 秒 × 5 次重试，四个源全挂要等五分钟，看着像死机。
 PIP_TIMEOUT = "10"
 PIP_RETRIES = "1"
+# get-pip.py 是最后一道兜底：最多试两个源就收手，别让「兜底」自己变成五分钟的等待
+GETPIP_ATTEMPTS = 2
 
 # 补 pip 时只认镜像：官方 get-pip.py 在境外，国内实测直接连不上。
 WHEEL_INDEXES = [
@@ -150,15 +152,17 @@ def ensure_pip(python: Path) -> bool:
 
     为什么要这一层：Ubuntu 22.04 干净装完既没有 pip，也没有 ensurepip，
     直接 `python -m venv` 会卡在 ensurepip 那步。让用户 sudo 装包对不懂命令行
-    的人是道墙，所以这里自己补。两条路依次试：
-      1. 官方 get-pip.py（境外网络顺畅时最快，国内常常连不上）；
-      2. 从 PyPI 镜像下一个 pip wheel，直接把它当 pip 用（国内可用）。
+    的人是道墙，所以这里自己补。两条路依次试，先后顺序由实测定（06 §2.12.1）：
+      1. 从 PyPI 镜像下一个 pip wheel，直接把它当 pip 用——首跑 10 秒级；
+      2. 官方 get-pip.py——脚本本身下得到，但它内部去 files.pythonhosted.org
+         拉 pip/setuptools/wheel，国内是 15 秒读超时 × 5 次重试：一次实测把首跑
+         从 30 秒拖成 335 秒，屏幕上只有一条 28.6 kB/s 的进度条。所以放最后。
     """
     if has_module(python, "pip"):
         return True
 
     say("  虚拟环境里没有 pip（Ubuntu/Debian 默认不带），正在补装…")
-    if _pip_from_getpip(python) or _pip_from_wheel(python):
+    if _pip_from_wheel(python) or _pip_from_getpip(python):
         return True
 
     say("  没能自动补上 pip。可以在终端里补两个系统包，然后重新启动：")
@@ -167,21 +171,37 @@ def ensure_pip(python: Path) -> bool:
 
 
 def _pip_from_getpip(python: Path) -> bool:
-    """路线一：官方 get-pip.py。连不上就 10 秒放弃，不耽误后面换镜像。"""
+    """兜底路线：官方 get-pip.py，但强制走镜像、短超时、最多试两个源。
+
+    光「下到脚本」不算成功：脚本执行时用的是 pip 自己的默认参数（15 秒超时 ×
+    5 次重试）去 files.pythonhosted.org 拉包，国内会安静地卡上五分钟，屏幕上看
+    起来像卡死。所以这里把 -i / --timeout / --retries 一并传进去——get-pip.py
+    会把不认识的参数原样转给 pip install。
+    """
     try:
         with urllib.request.urlopen("https://bootstrap.pypa.io/get-pip.py", timeout=10) as resp:
             payload = resp.read()
-    except Exception:  # noqa: BLE001 - 连不上是常态，交给下一条路线
+    except Exception:  # noqa: BLE001 - 连不上是常态，交给上一条路线
         return False
 
     script = Path(tempfile.gettempdir()) / "vr_get_pip.py"
     script.write_bytes(payload)
-    result = subprocess.run(
-        [str(python), str(script), "--no-warn-script-location"],
-        cwd=str(ROOT),
-    )
-    script.unlink(missing_ok=True)
-    return result.returncode == 0 and has_module(python, "pip")
+    indexes = pip_indexes()[:GETPIP_ATTEMPTS]
+    try:
+        for number, (label, index) in enumerate(indexes, 1):
+            cmd = [
+                str(python), str(script), "--no-warn-script-location",
+                "--timeout", PIP_TIMEOUT, "--retries", PIP_RETRIES,
+            ]
+            if index:
+                cmd += ["--index-url", index]
+            say(f"  用官方脚本补 pip（第 {number}/{len(indexes)} 个源：{label}）")
+            if subprocess.run(cmd, cwd=str(ROOT)).returncode == 0 and has_module(python, "pip"):
+                return True
+            say(f"  {label} 这次没成功…")
+    finally:
+        script.unlink(missing_ok=True)
+    return False
 
 
 def _pip_from_wheel(python: Path) -> bool:
