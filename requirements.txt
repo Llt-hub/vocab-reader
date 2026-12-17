@@ -7,6 +7,10 @@
 requests>=2.31
 streamlit>=1.30
 
+# Python 3.10 没有标准库 tomllib（3.11 才有），用它顶上读 toml。
+# pip 会按解释器版本判断要不要装，3.11+ 直接跳过。
+tomli>=2.0; python_version < "3.11"
+
 # 可选：装了 nltk 会用 WordNet 做词形还原（覆盖率判定更准），
 # 不装也能跑，只是退回到规则匹配。需要时手动装：
 #   pip install nltk

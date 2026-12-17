@@ -7,11 +7,11 @@
 
 from __future__ import annotations
 
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import paths
+from ._toml import TOMLDecodeError, load
 
 PRICES_FILE = paths.ROOT / "prices.toml"
 PER = 1_000_000
@@ -30,8 +30,8 @@ def load_prices(path: Path | None = None) -> dict[str, Price]:
     target = path or PRICES_FILE
     try:
         with open(target, "rb") as fh:
-            data = tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError):
+            data = load(fh)
+    except (OSError, TOMLDecodeError):
         return {}
 
     prices: dict[str, Price] = {}

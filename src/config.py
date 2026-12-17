@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import paths
+from ._toml import TOMLDecodeError, load
 
 BACKEND_OPENAI = "openai_compat"
 BACKEND_OLLAMA = "ollama"
@@ -155,8 +155,8 @@ def _read_toml(path: Path) -> dict:
         return {}
     try:
         with path.open("rb") as f:
-            return tomllib.load(f)
-    except tomllib.TOMLDecodeError as exc:
+            return load(f)
+    except TOMLDecodeError as exc:
         raise ConfigError(
             f"配置文件格式有误：{path.name}",
             f"第 {getattr(exc, 'lineno', '?')} 行附近。请检查引号是否成对、是否漏了等号。",

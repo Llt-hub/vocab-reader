@@ -26,7 +26,7 @@ the discussion often becomes unclear because the goals are **ambiguous**...
 
 ## 三分钟跑通
 
-只需要 **Python 3.11+**（用到标准库 `tomllib`；实测 3.13 / 3.14 跑通）。不需要你敲 `pip`，也不用懂虚拟环境。
+只需要 **Python 3.10+**（3.10 缺标准库 `tomllib`，脚本会自动补一个 `tomli`；实测 3.10 / 3.13 / 3.14 跑通，Ubuntu 22.04 自带的就是 3.10）。不需要你敲 `pip`，也不用懂虚拟环境。
 
 | 系统 | 你要做的 |
 |---|---|

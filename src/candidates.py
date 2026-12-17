@@ -6,11 +6,11 @@
 
 from __future__ import annotations
 
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import config, paths
+from ._toml import TOMLDecodeError, load
 
 
 @dataclass(slots=True)
@@ -74,8 +74,8 @@ def load_candidates(path: Path | None = None) -> list[ModelSpec]:
         )
     try:
         with target.open("rb") as f:
-            data = tomllib.load(f)
-    except tomllib.TOMLDecodeError as exc:
+            data = load(f)
+    except TOMLDecodeError as exc:
         raise CandidateError(
             f"清单格式有误：{target.name}",
             f"第 {getattr(exc, 'lineno', '?')} 行附近，检查引号是否成对。",

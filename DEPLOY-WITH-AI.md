@@ -25,9 +25,10 @@
 
 请严格按下面的顺序做：
 
-1. 确认这台电脑有 Python 3.11 或更新的版本（Windows 试 `py -3 --version`，mac/Linux 试
+1. 确认这台电脑有 Python 3.10 或更新的版本（Windows 试 `py -3 --version`，mac/Linux 试
    `python3 --version`）。没有的话：Windows 用 `winget install Python.Python.3.13`，
    mac 用 `brew install python@3.13`，都没有就用官网 https://www.python.org/downloads/ 下载。
+   注意 Ubuntu 22.04 自带的就是 3.10，够用，不用另外装。
 2. 把项目取到本地，放在桌面或文档目录下，不要放在需要管理员权限的位置：
    有 git 就 `git clone https://github.com/Llt-hub/vocab-reader.git`，
    没有 git 就下载 https://github.com/Llt-hub/vocab-reader/archive/refs/heads/main.zip 并解压。
@@ -97,9 +98,11 @@ python tools/bootstrap.py cli --words "ambiguous, coherent, empirical"
 | 你看到的 | 原因 | 怎么办 |
 |---|---|---|
 | `Python not found` / `不是内部或外部命令` | 没装 Python，或装的时候没勾 `Add python.exe to PATH` | 重装 Python，装的时候勾上那个复选框；或直接用 `winget install Python.Python.3.13` |
-| `需要 3.11 或更新` | 装的是 3.10 或更老 | 新版和旧版可以共存，装 3.13 后再启动一次 |
+| `需要 3.10 或更新` | 装的是 3.9 或更老 | 新版和旧版可以共存，装 3.12/3.13 后再启动一次；Ubuntu 22.04 自带 3.10，本来就够 |
 | `No module named 'requests'` | 绕过启动脚本直接跑了 `python -m src.cli` | 改用 `python tools/bootstrap.py cli --words "..."`，它会先把依赖装好 |
 | 装依赖一直卡住 / 超时 | 直连 PyPI 慢 | `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple requests streamlit` |
+| `ensurepip is not available`（Linux） | Ubuntu/Debian 默认不带 `python3-venv` | 正常不用管，启动脚本会自己补 pip；万一失败：`sudo apt install python3-venv python3-pip` 后再启动一次 |
+| `python3: command not found`（Linux） | 这台系统没装 python3 | `sudo apt install python3`（Ubuntu 22.04 装出来是 3.10，够用） |
 | 页面能开，但生成的文章跟词表无关 | 没填 key，走的是内置离线示例 | 填 `.streamlit/secrets.toml` 里任一家的 `api_key`；页面会明确提示「覆盖率不作数」 |
 | 生成报「密钥无效（HTTP 401）」 | key 抄错，或与 `base_url` 不是同一家 | 去控制台重抄一次；确认 `[llm] provider` 和填了 key 的那一段是同一家 |
 | 文章写一半断了 | `max_tokens` 给小了（思考链吃了额度） | 模板默认 8192，别改小 |
