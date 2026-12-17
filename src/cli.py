@@ -461,7 +461,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--min-coverage", type=float, default=None,
-        help="覆盖率低于此值就补一轮，默认 0.9。想追到每个词都出现就填 1.0（可能多花一两轮）",
+        help=(
+            "补轮门槛，默认 1.0（每个词都要出现，漏了就带着缺失词重写，最多 3 轮）。"
+            "想省一轮、容忍漏一两个词就填 0.9"
+        ),
     )
     p.add_argument(
         "--chunk", type=int, default=None, metavar="N",

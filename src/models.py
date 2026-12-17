@@ -60,7 +60,9 @@ class GenParams:
     level: str = "AUTO"
     genre: str = "科普"
     target_words: int | None = None
-    min_coverage: float = 0.9
+    # 默认 1.0：用户要的是"我想背的词都出现"，0.9 那种"到 90% 就收工"会让人以为模型不行。
+    # 代价是漏一个词就要多补一两轮（成本与耗时代价见 docs/06 §2.11）。
+    min_coverage: float = 1.0
     mode: str = "A"
     length_min: int | None = None
     length_max: int | None = None

@@ -257,9 +257,11 @@ def _show_result(record, path, note, elapsed: float) -> None:
             )
     if record.missed:
         st.warning(
-            "这几词这次没写进去："
+            "这几词补了 "
+            f"{record.attempts} 轮还是没写进去："
             + "、".join(record.missed)
-            + "。想全中就把「补轮门槛」拉到 100%，或打开「更稳（开思考）」。"
+            + "。它们大概和这篇的场景不兼容——换一个文体、或把「补轮门槛」降到 90% 接受漏词，"
+            "比反复重发更省事。"
         )
     if record.truncated_rounds:
         st.error(
@@ -325,15 +327,17 @@ def main() -> None:
             "速度 / 稳度",
             ["快速（不开思考，约 4 秒）", "更稳（开思考，约 13 秒）"],
             index=0,
-            help="词少（≤20）用快速就够；词多（≥50）建议开思考，覆盖率更稳。",
+            help="词多时先勾下面的「自动分篇」——那比开思考更管用，也不会慢。"
+            "只有分篇后某篇还是漏词，才值得开思考。",
         )
         min_coverage = st.slider(
             "补轮门槛",
             min_value=0.5,
             max_value=1.0,
-            value=0.9,
+            value=1.0,
             step=0.05,
-            help="覆盖率低于这个值才补一轮；补到门槛就停。想一个词都不许漏就拉到 100%。",
+            help="默认 100%：漏了哪个词就带着它重写，最多 3 轮。词表里有实在融不进的词时，"
+            "可以降到 90% 省一轮（代价是那一个词就没有语境可背了）。",
         )
 
         dprov, dmodel = _default_choice()

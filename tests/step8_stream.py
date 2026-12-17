@@ -284,7 +284,7 @@ def main() -> int:
         cli.build_backend, cli.resolve_config = saved_build, saved_resolve
     print("  [ok] --no-think 发 none；--think 清空该字段（平台默认即开思考）；不表态沿用配置")
 
-    print("11) 覆盖率门槛：0.9 时停在 90%，1.0 时会继续补轮")
+    print("11) 覆盖率门槛：默认 1.0 会一直补到轮数上限；显式填 0.9 才在 90% 收工")
     ten = ["lasting", "genuine", "treasure", "calculate", "naive",
            "casual", "assured", "meaningful", "multiple", "distant"]
     nine = " ".join(f"The report mentions {w} clearly." for w in ten[:-1])  # 故意漏掉 distant
@@ -301,18 +301,25 @@ def main() -> int:
     cli.resolve_config = lambda name, provider="", model="": cfg_for_stream()
     try:
         rec_loose, _p, _n = cli.run(
-            ",".join(ten), max_attempts=3,
+            ",".join(ten), max_attempts=3, min_coverage=0.9,
             records_dir=Path(__file__).resolve().parent / ".tmp_records",
         )
-        rec_strict, _p, _n = cli.run(
-            ",".join(ten), max_attempts=3, min_coverage=1.0,
+        rec_default, _p, _n = cli.run(
+            ",".join(ten), max_attempts=3,
             records_dir=Path(__file__).resolve().parent / ".tmp_records",
         )
     finally:
         cli.build_backend, cli.resolve_config = saved_build, saved_resolve
     assert rec_loose.coverage == 0.9 and rec_loose.attempts == 1, (rec_loose.coverage, rec_loose.attempts)
-    assert rec_strict.attempts > 1, rec_strict.attempts
-    print(f"  [ok] 同为 90%：默认门槛 1 轮就收工；填 1.0 后继续补到 {rec_strict.attempts} 轮")
+    # 默认门槛是 1.0：一直停在 90% 就会补到轮数上限，而不是一轮就收工
+    assert rec_default.params.min_coverage == 1.0, rec_default.params.min_coverage
+    assert rec_default.attempts == 3 and rec_default.coverage == 0.9, (
+        rec_default.attempts, rec_default.coverage,
+    )
+    print(
+        f"  [ok] 同为 90%：填 0.9 时 1 轮收工；默认 1.0 时补到 {rec_default.attempts} 轮，"
+        "仍缺的那个词如实留在缺失清单里"
+    )
 
     print("\n全部通过")
     return 0
