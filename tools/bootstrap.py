@@ -8,7 +8,7 @@
 三种用法（`启动.bat` / `start.sh` 都是调第一个）：
     python tools/bootstrap.py            起界面（需要 streamlit）
     python tools/bootstrap.py check      只体检，不改任何东西，退出码 0 表示能跑
-    python tools/bootstrap.py cli --words "..."   只装 requests，把参数转给 src.cli
+    python tools/bootstrap.py cli --words "..."   不装任何第三方包，把参数转给 src.cli
 
 设计约束：
 - 不做任何需要联网才能完成的判断：依赖装没装、venv 在不在，都本地查；
@@ -39,8 +39,8 @@ IS_WINDOWS = sys.platform == "win32"
 # 下载源：国内镜像优先，官方 PyPI 放最后兜底。
 # 顺序依据（06 §2.12 实测）：直连 PyPI 在国内基本必败——files.pythonhosted.org 读超时 15 秒、
 # pypi.org 20 秒只下了 99 KB，首跑白等约 40 秒；镜像实测 4.7 MB/s。
-# 早先把「直连」放第一位是怕镜像缺少最新版本，但本项目只装 requests / streamlit / tomli
-# 三个成熟包，这个担心不成立。前四个是镜像，任一个挂了会自动换下一个。
+# 早先把「直连」放第一位是怕镜像缺少最新版本，但本项目只装 streamlit / tomli
+# 这两个成熟包，这个担心不成立。前四个是镜像，任一个挂了会自动换下一个。
 PIP_MIRRORS = [
     ("清华镜像", "https://pypi.tuna.tsinghua.edu.cn/simple"),
     ("阿里云镜像", "https://mirrors.aliyun.com/pypi/simple"),
@@ -67,8 +67,8 @@ WHEEL_INDEXES = [
     "https://pypi.org/simple/pip/",
 ]
 
-CLI_DEPS = ["requests"]            # 命令行真正需要的全部
-GUI_DEPS = ["requests", "streamlit"]  # 界面模式额外装 streamlit
+CLI_DEPS: list[str] = []           # 命令行一条 pip 都不用跑：HTTP 走标准库 urllib（06 §2.13）
+GUI_DEPS = ["streamlit"]           # 界面模式才需要第三方包
 TOMLI_DEP = "tomli"                # 只有 3.10 需要（3.11+ 用标准库 tomllib）
 
 
@@ -235,6 +235,8 @@ def install(python: Path, packages: list[str]) -> bool:
     用户自己的 pip 若配了全局镜像（pip.ini / PIP_INDEX_URL），加了 -i 时以命令行为准；
     所以措辞只说「正在安装」，不断言实际走了哪个源。
     """
+    if not packages:
+        return True  # 3.11+ 的命令行模式没有任何第三方包，别让 pip 空跑一次再报「缺参数」
     if not ensure_pip(python):
         return False
     indexes = pip_indexes()

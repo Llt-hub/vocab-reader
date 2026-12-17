@@ -2,17 +2,27 @@
 
 只依赖最小公共约定：POST {base_url}/chat/completions、choices[0].message.content。
 不假设厂商特性，不内置价目表，不打印密钥。
+
+传输层刻意只用标准库 `urllib`（06 §2.13）：命令行模式下第三方依赖为 0，
+一台只有 Python 的机器 clone 下来就能跑；界面模式的 streamlit 才需要联网安装。
+`session` 参数保留可注入的缝隙，测试用假会话离线跑流式与错误分支。
 """
 
 from __future__ import annotations
 
+import http.client
 import json
+import socket
+import urllib.error
+import urllib.request
 from typing import Any
-
-import requests
 
 from .. import config
 from .base import ChatResult, DeltaCallback, Diagnosis, LLMError
+
+# 少数服务商（Cloudflare 挡在后面的那些）会把默认的 `Python-urllib/3.x` 直接 403，
+# 带一个有名字的 UA 比伪装浏览器更诚实，也够用。
+USER_AGENT = "vocab-reader/0.1 (+https://github.com/Llt-hub/vocab-reader)"
 
 KIND_TIMEOUT = "E_TIMEOUT"
 KIND_NET = "E_NET"
@@ -24,6 +34,151 @@ KIND_SERVER = "E_SERVER"
 KIND_NOT_JSON = "E_NOT_JSON"
 KIND_SHAPE = "E_SHAPE"
 KIND_EMPTY = "E_EMPTY"
+
+
+class _Timeout(Exception):
+    """连接或读取超时。单独一类，才能和「连不上」分开报（要让人做的事不一样）。"""
+
+
+class _NetError(Exception):
+    """连不上：DNS 失败、连接被拒绝、连接被重置、证书不对。"""
+
+
+class _Response:
+    """把 urllib 的返回值包成最小外壳，只保留我们真的用到的四个成员。"""
+
+    def __init__(self, status_code: int, body: bytes = b"") -> None:
+        self.status_code = status_code
+        self.content = body
+        self.text = body.decode("utf-8", "replace")
+        self._raw: Any = None
+
+    def __enter__(self):  # 让 with 也能用，写法与 urllib 的返回一致
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+    def close(self) -> None:
+        if self._raw is not None:
+            self._raw.close()
+            self._raw = None
+
+
+class _StreamResponse(_Response):
+    """流式响应：正文不读进内存，`iter_lines()` 一行一行吐。
+
+    行分割交给 http.client 自己——它按 `\\n` 切并保留 `\\r`，与 requests 的 iter_lines
+    行为一致，SSE 解析代码一行都不用改。
+    """
+
+    def __init__(self, raw: Any) -> None:
+        super().__init__(getattr(raw, "status", 200))
+        self._raw = raw
+
+    def iter_lines(self):
+        try:
+            for line in self._raw:
+                yield line
+        except (socket.timeout, TimeoutError) as exc:
+            raise _Timeout(str(exc)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise _NetError(str(exc)) from exc
+
+
+class UrllibSession:
+    """只依赖标准库的最小 HTTP 会话。
+
+    接口刻意对齐 `requests.Session` 里我们用到的那几个参数（`json=` / `headers=` /
+    `timeout=` / `stream=`），这样测试里的假会话可以原样替换它，不必改测试。
+    """
+
+    def __init__(self) -> None:
+        # 用自己建的 opener：模块级 urlopen 的 opener 在 import 时就绑死了代理设置，
+        # 用户运行中途改 HTTP_PROXY 不会生效；这里每次新建会话都会重新读环境变量。
+        self._opener = urllib.request.build_opener()
+
+    @staticmethod
+    def _seconds(timeout: Any) -> float:
+        """requests 的 `(连接超时, 读取超时)` 二元组，标准库只有一个总超时，取读取那个。"""
+        if isinstance(timeout, (tuple, list)) and timeout:
+            return float(timeout[-1])
+        return float(timeout or 60)
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        payload: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: Any = None,
+        stream: bool = False,
+    ) -> _Response:
+        data = None
+        hdrs = dict(headers or {})
+        hdrs.setdefault("User-Agent", USER_AGENT)
+        if payload is not None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+
+        try:
+            raw = self._opener.open(req, timeout=self._seconds(timeout))
+        except urllib.error.HTTPError as exc:
+            # 4xx / 5xx 在标准库里是异常，但对我们只是「带正文的响应」，交给 _http_error 归类。
+            body = b""
+            try:
+                body = exc.read()
+            except (OSError, http.client.HTTPException):
+                pass
+            finally:
+                exc.close()
+            return _Response(exc.code, body)
+        except (socket.timeout, TimeoutError) as exc:
+            raise _Timeout(str(exc)) from exc
+        except urllib.error.URLError as exc:
+            reason = getattr(exc, "reason", None)
+            # 连接阶段的超时被 URLError 包了一层，按原因拆回「超时」而不是「连不上」。
+            if isinstance(reason, (socket.timeout, TimeoutError)):
+                raise _Timeout(str(reason)) from exc
+            raise _NetError(str(reason or exc)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise _NetError(str(exc)) from exc
+
+        if stream:
+            return _StreamResponse(raw)
+
+        try:
+            body = raw.read()
+        except (socket.timeout, TimeoutError) as exc:
+            raise _Timeout(str(exc)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise _NetError(str(exc)) from exc
+        finally:
+            raw.close()
+        return _Response(getattr(raw, "status", 200), body)
+
+    def post(
+        self,
+        url: str,
+        *,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: Any = None,
+        stream: bool = False,
+    ) -> _Response:
+        return self.request(
+            "POST", url, payload=json, headers=headers, timeout=timeout, stream=stream
+        )
+
+    def get(
+        self, url: str, *, headers: dict[str, str] | None = None, timeout: Any = None
+    ) -> _Response:
+        return self.request("GET", url, headers=headers, timeout=timeout)
 
 
 def redact(text: str, secret: str) -> str:
@@ -40,12 +195,12 @@ def _snippet(text: str, secret: str, limit: int = 200) -> str:
 class OpenAICompatBackend:
     name = config.BACKEND_OPENAI
 
-    def __init__(self, cfg: config.LLMConfig, *, session: requests.Session | None = None) -> None:
+    def __init__(self, cfg: config.LLMConfig, *, session: Any | None = None) -> None:
         self.cfg = cfg
         self.base_url = cfg.base_url.rstrip("/")
         self.model = cfg.model
         self.timeout = cfg.timeout
-        self.session = session or requests.Session()
+        self.session = session or UrllibSession()
         # 有的平台不认 stream_options（会 400）。第一次遇到就把它关掉，别让整次生成失败。
         self.stream_usage = True
 
@@ -56,9 +211,8 @@ class OpenAICompatBackend:
             "Content-Type": "application/json",
         }
 
-    def _http_error(self, resp: requests.Response) -> LLMError:
-        code = resp.status_code
-        body = _snippet(resp.text, self.cfg.api_key)
+    def _http_error(self, code: int, text: str) -> LLMError:
+        body = _snippet(text, self.cfg.api_key)
         if code in (401, 403):
             return LLMError(
                 KIND_AUTH,
@@ -108,7 +262,7 @@ class OpenAICompatBackend:
         url = f"{self.base_url}{path}"
         try:
             resp = self.session.post(url, json=payload, headers=self._headers, timeout=timeout)
-        except requests.Timeout as exc:
+        except _Timeout as exc:
             raise LLMError(
                 KIND_TIMEOUT,
                 f"请求超时（{timeout:.0f} 秒）。",
@@ -116,7 +270,7 @@ class OpenAICompatBackend:
                 raw=str(exc),
                 retryable=True,
             ) from exc
-        except requests.RequestException as exc:
+        except _NetError as exc:
             raise LLMError(
                 KIND_NET,
                 f"连不上 {self.base_url}。",
@@ -126,7 +280,7 @@ class OpenAICompatBackend:
             ) from exc
 
         if resp.status_code >= 400:
-            raise self._http_error(resp)
+            raise self._http_error(resp.status_code, resp.text)
 
         try:
             return resp.json()
@@ -231,7 +385,7 @@ class OpenAICompatBackend:
                 timeout=(min(timeout, 15.0), timeout),
                 stream=True,
             )
-        except requests.Timeout as exc:
+        except _Timeout as exc:
             raise LLMError(
                 KIND_TIMEOUT,
                 f"请求超时（{timeout:.0f} 秒）。",
@@ -239,7 +393,7 @@ class OpenAICompatBackend:
                 raw=str(exc),
                 retryable=True,
             ) from exc
-        except requests.RequestException as exc:
+        except _NetError as exc:
             raise LLMError(
                 KIND_NET,
                 f"连不上 {self.base_url}。",
@@ -249,7 +403,7 @@ class OpenAICompatBackend:
             ) from exc
 
         if resp.status_code >= 400:
-            raise self._http_error(resp)
+            raise self._http_error(resp.status_code, resp.text)
 
         parts: list[str] = []
         usage: dict[str, Any] = {}
@@ -318,7 +472,15 @@ class OpenAICompatBackend:
                 headers=self._headers,
                 timeout=min(self.timeout, 15.0),
             )
-        except requests.RequestException as exc:
+        except _Timeout as exc:
+            return Diagnosis(
+                ok=False,
+                kind=KIND_TIMEOUT,
+                message_zh=f"{self.base_url} 在规定时间内没回应。",
+                next_action="网络慢或对方在排队，稍等再试；也可以先直接生成一篇看能不能过。",
+                raw=str(exc),
+            )
+        except _NetError as exc:
             return Diagnosis(
                 ok=False,
                 kind=KIND_NET,
@@ -331,7 +493,7 @@ class OpenAICompatBackend:
             return Diagnosis(ok=True, message_zh=f"连接正常：{self.base_url}（{self.model}）")
         if resp.status_code in (404, 405, 501):
             return self._probe_by_chat()
-        err = self._http_error(resp)
+        err = self._http_error(resp.status_code, resp.text)
         return Diagnosis(ok=False, kind=err.kind, message_zh=err.message_zh,
                          next_action=err.next_action, raw=err.raw)
 

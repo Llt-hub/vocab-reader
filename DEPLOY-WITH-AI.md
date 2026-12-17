@@ -79,7 +79,7 @@ python tools/bootstrap.py check
 | macOS | 双击 `start.command` | 第一次可能要在「系统设置 → 隐私与安全性」里放行 |
 | 任意系统终端 | `bash start.sh` | 等同于上面两个 |
 
-这个脚本会依次做四件事，全自动：找 Python → 建 `.venv` → 装 `requests` 和 `streamlit` → 起界面。
+这个脚本会依次做四件事，全自动：找 Python → 建 `.venv` → 装 `streamlit`（界面才需要；命令行模式不装任何第三方包）→ 起界面。
 你也可以只跑其中一段：
 
 ```bash
@@ -89,7 +89,7 @@ python tools/bootstrap.py check
 # 起界面（默认）
 python tools/bootstrap.py
 
-# 不装 streamlit，只用命令行
+# 只用命令行：不装 streamlit，也不装任何第三方包
 python tools/bootstrap.py cli --words "ambiguous, coherent, empirical"
 ```
 
@@ -101,7 +101,7 @@ python tools/bootstrap.py cli --words "ambiguous, coherent, empirical"
 |---|---|---|
 | `Python not found` / `不是内部或外部命令` | 没装 Python，或装的时候没勾 `Add python.exe to PATH` | 重装 Python，装的时候勾上那个复选框；或直接用 `winget install Python.Python.3.13` |
 | `需要 3.10 或更新` | 装的是 3.9 或更老 | 新版和旧版可以共存，装 3.12/3.13 后再启动一次；Ubuntu 22.04 自带 3.10，本来就够 |
-| `No module named 'requests'` | 绕过启动脚本直接跑了 `python -m src.cli` | 改用 `python tools/bootstrap.py cli --words "..."`，它会先把依赖装好 |
+| `ModuleNotFoundError` / `No module named ...` | 多半是绕过了启动脚本，或者自己在系统 Python 里跑却缺了某个包 | 命令行模式不需要任何第三方包，用 `python tools/bootstrap.py cli --words "..."`；界面缺 streamlit 就让 `python tools/bootstrap.py` 装 |
 | 装依赖一直卡住 / 超时 | 网络到不了那几个镜像 | 脚本会自动依次试清华、阿里云、腾讯云、中科大，最后才是官方 PyPI，屏幕上会写「第几个源」。全部失败时它会提示怎么换源：设 `VR_PIP_INDEX` 指向你能连上的镜像再启动；也可以把那一屏报错发给 AI 助手，让它接着装 |
 | `ensurepip is not available`（Linux） | Ubuntu/Debian 默认不带 `python3-venv` | 正常不用管，启动脚本会自己补 pip；万一失败：`sudo apt install python3-venv python3-pip` 后再启动一次 |
 | `python3: command not found`（Linux） | 这台系统没装 python3 | `sudo apt install python3`（Ubuntu 22.04 装出来是 3.10，够用） |

@@ -1,10 +1,9 @@
 # 运行依赖 —— 只列真正需要手动装的东西，传递依赖交给 pip 自己算。
 #
-# 命令行（python -m src.cli）只用到 requests；
-# 界面（app.py）另外需要 streamlit。
-# 一键启动脚本 tools/bootstrap.py 会自动装这两项，不需要你手动 pip。
+# 命令行（python -m src.cli）**不需要任何第三方包**：HTTP 走标准库 urllib（06 §2.13）。
+# 只有界面（app.py）需要 streamlit。
+# 一键启动脚本 tools/bootstrap.py 会自动判断该装什么，不需要你手动 pip。
 
-requests>=2.31
 streamlit>=1.30
 
 # Python 3.10 没有标准库 tomllib（3.11 才有），用它顶上读 toml。
