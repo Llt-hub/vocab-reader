@@ -266,7 +266,7 @@ def _generate(
     return record, path, note, elapsed, dropped
 
 
-def _show_result(record, path, note, elapsed: float) -> None:
+def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> None:
     total = len(record.pack.words)
     hit = total - len(record.missed)
 
@@ -306,7 +306,9 @@ def _show_result(record, path, note, elapsed: float) -> None:
         )
 
     st.caption(f"来源：{note} ｜ 模型：{record.model} ｜ 模式：{record.mode or '—'}")
-    st.caption(f"已保存：{path}")
+    if show_path:
+        # 托管站点上这个路径在容器里（/mount/src/...），对访客没有意义，还会吓人一跳
+        st.caption(f"已保存：{path}")
     st.download_button(
         "下载这篇（Markdown）",
         data=path.read_text(encoding="utf-8"),
@@ -318,6 +320,14 @@ def _show_result(record, path, note, elapsed: float) -> None:
 # ---------- 历史 ----------
 
 def _history_tab() -> None:
+    if ON_HOSTED:
+        # 托管站点上所有访客共用一个容器，磁盘里混着别人贴的词表；
+        # 而且容器一重启就清空，这份「历史」既不可靠也不该给外人看。
+        st.info(
+            "在线版不保留历史：这里每次重启都会清空，也避免别人看到你贴的词表。\n\n"
+            "生成完点「下载这篇（Markdown）」存到本地；想要完整历史，clone 下来在本机跑。"
+        )
+        return
     folder = paths.RECORDS_DIR
     files = sorted(folder.glob("*.md"), reverse=True) if folder.exists() else []
     if not files:
@@ -339,6 +349,11 @@ def _history_tab() -> None:
 
 # ---------- 页面 ----------
 
+# 是否跑在公共站点（Streamlit Cloud）。main() 里按 Secrets 判定后写入，
+# 供 _history_tab 之类不接参数的渲染函数判断该不该露出本机路径和别人的记录。
+ON_HOSTED = False
+
+
 def main() -> None:
     st.set_page_config(page_title="vocab-reader", page_icon="📖", layout="centered")
 
@@ -352,6 +367,8 @@ def main() -> None:
     on_hosted = hosted.is_hosted(raw_secrets)
     limit = hosted.daily_limit(raw_secrets)
     visitor = _visitor()
+    global ON_HOSTED
+    ON_HOSTED = on_hosted
 
     st.title("vocab-reader")
     st.caption("把自己正在背的单词变成一篇英文短文，看看它们真的用上了几个。")
@@ -422,12 +439,18 @@ def main() -> None:
         else:
             st.caption("还没配任何一家 key，只能用离线示例。")
 
+        quota_slot = None
         if on_hosted:
-            # 公共站点用的是项目侧那把 key，说清楚配额，别让人写到一半被拦下来
-            st.caption(
-                f"本站共用一把 API key：每位访客每天 {limit} 篇，"
-                f"今天还剩 {max(0, limit - hosted.used(visitor))} 篇。"
-            )
+            # 公共站点用的是项目侧那把 key，说清楚配额，别让人写到一半被拦下来。
+            # 用 st.empty 占位：侧边栏比按钮先渲染，生成完要原地刷新这个数字，
+            # 否则刚用掉一篇还显示「还剩 5 篇」，看着像没扣。
+            quota_slot = st.empty()
+
+            def _quota_text() -> str:
+                left = max(0, limit - hosted.used(visitor))
+                return f"本站共用一把 API key：每位访客每天 {limit} 篇，今天还剩 {left} 篇。"
+
+            quota_slot.caption(_quota_text())
             # 免费实例闲置会休眠，第一个访客要等唤醒；先把话说在前面，别让人以为坏了
             st.caption("打不开或转圈时点一下「Yes, get this app back up!」，等半分钟再刷新即可。")
 
@@ -518,15 +541,18 @@ def main() -> None:
                         st.error(f"意外的错误：{exc}")
                     else:
                         st.session_state["last"] = (record, path, note, elapsed)
+                        if quota_slot is not None:
+                            # 这一篇已经扣掉了，侧边栏立刻改成真实剩余
+                            quota_slot.caption(_quota_text())
                         st.divider()
-                        _show_result(record, path, note, elapsed)
+                        _show_result(record, path, note, elapsed, show_path=not on_hosted)
 
         # 点过一次之后，重跑页面（比如改设置）也要能看到上一次的结果
         elif st.session_state.get("last"):
             record, path, note, elapsed = st.session_state["last"]
             st.divider()
             st.markdown(_article_markdown(record))
-            _show_result(record, path, note, elapsed)
+            _show_result(record, path, note, elapsed, show_path=not on_hosted)
 
     with tab_history:
         _history_tab()
