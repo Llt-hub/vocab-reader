@@ -6,6 +6,8 @@
 
 vocab-reader 做的就是这件事：你把自己正在背的词丢进去，它调用模型 API 写一篇包含这些词的英文短文，读完顺便知道哪些词用上了、哪些没用上。它不替你背单词，也不做复习调度。
 
+![界面：左边生成设置，右边一篇 20 词短文，目标词加粗，底部写着覆盖 100%（20/20）、缺失 0 个、耗时 7.2 秒、2 轮](docs/img/app.png)
+
 - **按你的词写**：词表是输入，不是事后筛选；
 - **覆盖率如实报**：`6/7` 就是 `6/7`，漏了哪个词逐条列出来，不假装成功；
 - **漏了就补一轮**：带着缺失词重写，默认最多 3 轮，宁可少一个词也不硬凑句子；
@@ -34,18 +36,20 @@ the discussion often becomes unclear because the goals are **ambiguous**...
 | macOS | 双击 **`start.command`** |
 | 任意系统（终端） | `bash start.sh` |
 
-它会自己做完四件事：找 Python → 建 `.venv` → 装依赖（`requests` + `streamlit`，第一次几十 MB，需几分钟）→ 起界面。第一次跑完后，浏览器打开 <http://localhost:8501>，左边贴词、点「生成文章」就能看结果。
+它会自己做完四件事：找 Python → 建 `.venv` → 装依赖（界面要 `streamlit`，第一次几十 MB，需几分钟）→ 起界面。第一次跑完后，浏览器打开 <http://localhost:8501>，左边贴词、点「生成文章」就能看结果。
 
 > 没装 Python 的话，`启动.bat` 会告诉你装哪个版本，并直接打开下载页。
 > 装 Python 时记得勾 **Add python.exe to PATH**——这是唯一一个脚本没法替你做的判断。
 
 **不想自己动手？** 把 [`DEPLOY-WITH-AI.md`](DEPLOY-WITH-AI.md) 里那段话复制给你的 AI 助手，让它代劳；装完用一条命令就能核对真假：`python tools/bootstrap.py check`。
 
-**只想要命令行**（不装 Streamlit，只要 `requests`）：
+**只想要命令行**——不用装 Streamlit，**也不用装任何第三方包**（HTTP 走标准库 `urllib`）：
 
 ```bash
 python tools/bootstrap.py cli --words "ambiguous, coherent, empirical, feasible"
 ```
+
+一台只有 Python 3.11+ 的机器，clone 下来就能跑；3.10 只额外装一个 200 KB 的 `tomli`（补标准库缺的 `tomllib`）。
 
 ### 知道自己在做什么的人：手动装
 
@@ -56,10 +60,10 @@ cd vocab-reader
 python -m venv .venv
 .venv\Scripts\activate          # Windows；macOS / Linux 用 source .venv/bin/activate
 
-pip install -r requirements.txt   # 只有 requests 与 streamlit 两项，其余是它们的依赖
+pip install -r requirements.txt   # 只有 streamlit（+ 3.10 的 tomli），其余是它们的依赖
 ```
 
-`requirements.txt` 刻意只列这两项。**不要**把自己环境的 `pip freeze` 提交上去——那会把 pandas、numpy、pyarrow 等几十个包连版本一起钉死，首次安装从一分钟变成十几分钟，换个 Python 小版本还可能因为 wheel 不存在直接装不上。
+`requirements.txt` 刻意只列界面需要的那一项。**不要**把自己环境的 `pip freeze` 提交上去——那会把 pandas、numpy、pyarrow 等几十个包连版本一起钉死，首次安装从一分钟变成十几分钟，换个 Python 小版本还可能因为 wheel 不存在直接装不上。
 
 ### 接上真实模型
 
