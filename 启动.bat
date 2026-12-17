@@ -12,7 +12,7 @@ if not defined PY python -c "import sys" >nul 2>&1 && set "PY=python"
 if not defined PY (
   echo.
   echo [vocab-reader] Python not found on this computer.
-  echo   1^) Download Python 3.11 or newer: https://www.python.org/downloads/
+  echo   1^) Download Python 3.10 or newer: https://www.python.org/downloads/
   echo   2^) During setup, tick "Add python.exe to PATH".
   echo   3^) Then double-click this file again.
   echo.
