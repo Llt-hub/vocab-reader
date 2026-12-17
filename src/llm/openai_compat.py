@@ -192,6 +192,32 @@ def _snippet(text: str, secret: str, limit: int = 200) -> str:
     return redact(" ".join((text or "").split()), secret)[:limit]
 
 
+def _provider_hint(text: str, secret: str, limit: int = 160) -> str:
+    """把服务商 body 里那句 `error.message` 摘出来，接在给人看的提示后面。
+
+    为什么要摘：实测（06 §1.2）里 DeepSeek 对错误模型名的回话是
+    「The supported API model names are deepseek-flash, deepseek-v4-pro, but you passed …」——
+    这句话比我们写的「常见原因是模型名不对」有用得多。摘不到就返回空串，不影响原有文案。
+    """
+    if not text:
+        return ""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return ""
+    message = ""
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or "")
+        elif isinstance(error, str):
+            message = error
+        if not message:
+            message = str(data.get("message") or data.get("detail") or "")
+    message = redact(" ".join(message.split()), secret)[:limit]
+    return f"\n服务商原话：{message}" if message else ""
+
+
 class OpenAICompatBackend:
     name = config.BACKEND_OPENAI
 
@@ -217,7 +243,8 @@ class OpenAICompatBackend:
             return LLMError(
                 KIND_AUTH,
                 f"密钥无效或没有权限（HTTP {code}）。",
-                f"重新去控制台复制一次 api_key；确认 {self.base_url} 与这个 key 是同一家服务商。",
+                f"重新去控制台复制一次 api_key；确认 {self.base_url} 与这个 key 是同一家服务商。"
+                + _provider_hint(text, self.cfg.api_key),
                 raw=body,
             )
         if code == 404:
@@ -225,22 +252,27 @@ class OpenAICompatBackend:
                 KIND_NOT_FOUND,
                 f"地址或模型名不存在（HTTP 404）。",
                 f"检查 base_url 是否要带 /v1，以及 model 是否为 {self.model!r}；"
-                "有的服务商把「模型不存在」也报成 404。",
+                "有的服务商把「模型不存在」也报成 404。"
+                + _provider_hint(text, self.cfg.api_key),
                 raw=body,
             )
         if code == 429:
             return LLMError(
                 KIND_QUOTA,
                 "被限流或额度不足（HTTP 429）。",
-                "先看服务商控制台的余额与限流记录；等一会儿再试，或换一个模型。",
+                "先看服务商控制台的余额与限流记录；等一会儿再试，或换一个模型。"
+                + _provider_hint(text, self.cfg.api_key),
                 raw=body,
                 retryable=True,
             )
         if code == 400:
+            # 400 的 body 常常直接点名问题（DeepSeek 会把支持的模型名列出来），
+            # 比我们猜的「常见原因」有用得多，所以把原话接在提示后面（06 §1.2 E6）。
             return LLMError(
                 KIND_BAD_REQUEST,
                 f"请求被拒绝（HTTP 400）。",
-                "常见原因是模型名不对、该模型不支持当前参数，或内容触发了审核。",
+                "常见原因是模型名不对、该模型不支持当前参数，或内容触发了审核。"
+                + _provider_hint(text, self.cfg.api_key),
                 raw=body,
             )
         if code >= 500:
@@ -265,7 +297,7 @@ class OpenAICompatBackend:
         except _Timeout as exc:
             raise LLMError(
                 KIND_TIMEOUT,
-                f"请求超时（{timeout:.0f} 秒）。",
+                f"请求超时（{timeout:g} 秒）。",
                 "网络慢或模型响应慢，可调大 timeout 再试；长文章更容易超时。",
                 raw=str(exc),
                 retryable=True,
@@ -388,7 +420,7 @@ class OpenAICompatBackend:
         except _Timeout as exc:
             raise LLMError(
                 KIND_TIMEOUT,
-                f"请求超时（{timeout:.0f} 秒）。",
+                f"请求超时（{timeout:g} 秒）。",
                 "网络慢或模型响应慢，可调大 timeout 再试；长文章更容易超时。",
                 raw=str(exc),
                 retryable=True,

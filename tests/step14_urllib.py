@@ -54,6 +54,7 @@ class Server:
         self.status = 200
         self.delay = 0.0
         self.stream_lines: list[str] = []
+        self.html = ""  # 非空时原样回这段 HTML（模拟网关/代理拦截页）
         self.seen: list[dict] = []
         outer = self
 
@@ -101,6 +102,14 @@ class Server:
                         for line in outer.stream_lines:
                             self.wfile.write((line + "\n\n").encode())
                             self.wfile.flush()
+                        return
+                    if outer.html:
+                        data = outer.html.encode()
+                        self.send_response(outer.status)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
                         return
                     data = json.dumps(outer.payload).encode()
                     self.send_response(outer.status)
@@ -273,6 +282,44 @@ def main() -> int:
     backend = OpenAICompatBackend(cfg_for("http://127.0.0.1:9/v1"), session=NullSession())
     assert isinstance(backend.session, NullSession)
     print("  [ok] session 注入仍然生效（step8 的假会话因此不用改）")
+
+    print("10) 服务商自己说的话要传到用户眼前（06 §1.2 E6 实测的那句）")
+    with Server() as srv:
+        srv.status = 400
+        srv.payload = {
+            "error": {
+                "message": "The supported API model names are deepseek-flash, but you passed "
+                f"no-such-model-xyz. (request_id: abc) key={KEY}"
+            }
+        }
+        try:
+            OpenAICompatBackend(cfg_for(srv.base_url)).chat(
+                [{"role": "user", "content": "hi"}], timeout=5
+            )
+        except LLMError as exc:
+            assert exc.kind == "E_BAD_REQUEST"
+            assert "服务商原话" in exc.next_action, exc.next_action
+            assert "deepseek-flash" in exc.next_action, exc.next_action
+            assert KEY not in exc.next_action and KEY not in exc.raw, "原话里的密钥没打码"
+            print(f"  [ok] 提示里带上了服务商原话，且密钥已打码 → {exc.next_action.splitlines()[-1][:60]}…")
+        else:
+            raise AssertionError("400 应当抛 LLMError")
+
+    print("11) body 不是 JSON 时，摘不出原话也不能崩")
+    with Server() as srv:
+        srv.status = 500
+        srv.payload = {}  # 下面手动把响应改成 HTML
+        srv.html = "<html><body>502 Bad Gateway</body></html>"
+        try:
+            OpenAICompatBackend(cfg_for(srv.base_url)).chat(
+                [{"role": "user", "content": "hi"}], timeout=5
+            )
+        except LLMError as exc:
+            assert exc.kind == "E_SERVER" and exc.retryable
+            assert "服务商原话" not in exc.next_action, exc.next_action
+            print(f"  [ok] {exc.kind}，没有硬塞一段「原话」进提示")
+        else:
+            raise AssertionError("500 应当抛 LLMError")
 
     print("\n全部通过")
     return 0
