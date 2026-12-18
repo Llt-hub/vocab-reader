@@ -124,11 +124,25 @@ def main() -> int:
             ),
         )
         page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
+
+        # 魔搭的 `<空间>.ms.show` 页本身只是一层壳，真正的 Streamlit 在它内部的 iframe 里；
+        # 量壳子只会得到 0/null，所以要找出真正装着 stMain 的那个文档再量。
+        target = page
+        for _ in range(20):
+            if page.query_selector('[data-testid="stMain"]'):
+                target = page
+                break
+            found = [f for f in page.frames if f != page.main_frame and f.query_selector('[data-testid="stMain"]')]
+            if found:
+                target = found[0]
+                break
+            page.wait_for_timeout(1000)
+
         # Streamlit 先渲染骨架（灰块），再跑一遍脚本把正文塞进来。
         # 骨架还在时量出来的全是 0，所以等「骨架消失 + 出现一段长文本」再量。
         try:
-            page.wait_for_selector('[data-testid="stMain"]', timeout=30000)
-            page.wait_for_function(
+            target.wait_for_selector('[data-testid="stMain"]', timeout=30000)
+            target.wait_for_function(
                 """() => document.querySelectorAll('[data-testid="stSkeleton"]').length === 0
                          && [...document.querySelectorAll('p')].some(e => (e.innerText || '').trim().length > 60)""",
                 timeout=40000,
@@ -139,13 +153,13 @@ def main() -> int:
 
         # 量别的标签页（比如历史页）：点一下再等它渲染完，否则量到的是首屏
         if args.tab:
-            tab = page.get_by_role("tab", name=args.tab)
+            tab = target.get_by_role("tab", name=args.tab)
             try:
                 tab.first.click(timeout=15000)
             except Exception:
-                page.locator(f'[data-baseweb="tab"]:has-text("{args.tab}")').first.click(timeout=15000)
+                target.locator(f'[data-baseweb="tab"]:has-text("{args.tab}")').first.click(timeout=15000)
             try:
-                page.wait_for_function(
+                target.wait_for_function(
                     "() => document.querySelectorAll('[data-testid=\"stSkeleton\"]').length === 0",
                     timeout=30000,
                 )
@@ -153,7 +167,7 @@ def main() -> int:
                 pass
             page.wait_for_timeout(int(args.wait * 1000))
 
-        result = page.evaluate(MEASURE_JS)
+        result = target.evaluate(MEASURE_JS)
         result["页面标题"] = page.title()
 
         if args.shot:
