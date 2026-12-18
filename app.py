@@ -478,11 +478,20 @@ DEMO_ARTICLE = (
 )
 
 
-def _show_demo() -> None:
+def _show_demo(*, provider: str = "", model: str = "") -> None:
     st.divider()
     st.markdown("#### 先看一篇现成的：这就是它给你的东西")
     st.caption(f"示例词表：{DEMO_WORDS}")
-    st.markdown(DEMO_ARTICLE)
+    # 示例也逐段渲染并挂细线：第一次来的人先摸到「能点」，再自己去生成。
+    # 翻译走的还是同一套按段请求 + 缓存，只是段落原文里不能带 `**` 高亮标记。
+    for index, para in enumerate(_paragraphs(DEMO_ARTICLE)):
+        st.markdown(para)
+        _translate_strip(
+            para.replace("**", ""),
+            provider=provider,
+            model=model,
+            key=f"demo-{index}",
+        )
 
     c1, c2, c3 = st.columns(3)
     c1.metric("覆盖率", "100%", "6/6 个词")
@@ -954,7 +963,7 @@ def main() -> None:
         if not go and not st.session_state.get("last") and not words_text.strip():
             # 小屏幕上示例会落到折叠线以下，先在按钮下面给一句指路
             st.caption("↓ 下面这篇是预置示例，不用额度、不用等：先看它给什么，再贴你自己的词。")
-            _show_demo()
+            _show_demo(provider=provider, model=model)
 
     with tab_history:
         _history_tab()

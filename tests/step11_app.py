@@ -105,6 +105,16 @@ def main() -> int:
     assert "示例文本" in body and "api_key" in body, body[:500]
     print("  [ok] 有「会走离线示例 + 怎么填 key」的提示")
 
+    print("1b) 示例文章也逐段渲染，每段一条翻译细线（第一次来的人先摸到功能）")
+    demo_strips = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(demo_strips) >= 2, f"示例文章下面没有细线：按钮数 {len(at.button)}"
+    demo_strips[0].click().run()
+    demo_body = texts(at)
+    # 离线示例后端只会回正文，翻译层应判成「不是中文」而不是报错
+    assert "翻译失败" in demo_body, demo_body[-600:]
+    assert not at.exception, at.exception
+    print(f"  [ok] 示例文章 {len(demo_strips)} 段各一条细线，点开给了明确原因")
+
     print("2) 贴脏词表：能解析，且丢掉的东西会列出来")
     at.text_area(key="words").set_value(
         "1. abandon 放弃\n2) ABANDON\ngive up 放弃\nnaive, lasting; genuine"
