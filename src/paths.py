@@ -11,6 +11,7 @@ LEXICON_DIR = DATA_DIR / "lexicon"
 LEXICON_FILE = LEXICON_DIR / "lexicon.json"
 VOCAB_DIR = DATA_DIR / "vocab"
 RECORDS_DIR = DATA_DIR / "records"
+TRANSLATE_DIR = DATA_DIR / "translate"
 REVIEWS_FILE = DATA_DIR / "reviews.jsonl"
 
 EXAMPLES_DIR = ROOT / "examples"
@@ -24,5 +25,5 @@ MODELS_FILE = ROOT / "models.toml"
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, LEXICON_DIR, VOCAB_DIR, RECORDS_DIR, EXAMPLES_DIR, LOG_DIR):
+    for d in (DATA_DIR, LEXICON_DIR, VOCAB_DIR, RECORDS_DIR, TRANSLATE_DIR, EXAMPLES_DIR, LOG_DIR):
         d.mkdir(parents=True, exist_ok=True)
