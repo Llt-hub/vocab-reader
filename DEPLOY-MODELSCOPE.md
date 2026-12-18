@@ -89,7 +89,8 @@ git fetch modelscope master
 git switch -c space modelscope/master          # 从空间现有内容起家，历史可快进
 
 # 每次同步（在 space 分支上）
-git checkout main -- app.py src .streamlit/config.toml requirements.txt models.toml prices.toml examples
+git checkout main -- app.py src .streamlit/config.toml requirements.txt models.toml prices.toml examples `
+                       data/lexicon/lexicon.json THIRD-PARTY-NOTICE.md
 git commit -m "同步运行文件：<这次改了什么>"
 git push modelscope space:master
 git switch main                                 # 回到开发分支，别在 space 上写代码
@@ -97,7 +98,10 @@ git switch main                                 # 回到开发分支，别在 sp
 
 四条必须记住的：
 
-1. **只搬运行文件**。`docs/`、`tests/`、`tools/` 不进空间，`data/` 本来就在 `.gitignore` 里；
+1. **只搬运行文件**。`docs/`、`tests/`、`tools/` 不进空间，`data/` 也基本不入库——
+   只有一个例外：`data/lexicon/lexicon.json`（词库，5.4 MB，`.gitignore` 里单独放行），
+   词义表靠它，漏了它线上那块会静默不显示。`THIRD-PARTY-NOTICE.md` 也一起带上，
+   ECDICT 是 MIT，再分发时要保留声明。
    `examples/` 要带上——离线示例后端靠它（没有 key 时页面走的就是这条路）。
 2. **分支名是 `master`**，本地是 `main`，写 `git push modelscope space:master`。
 3. **令牌在地址里**，会落到本地 `.git/config`，不进版本库、不会被推到 GitHub；
