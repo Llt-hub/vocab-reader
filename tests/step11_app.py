@@ -384,6 +384,49 @@ def main() -> int:
     assert any("仅为参考" in c for c in caps), caps
     print(f"  [ok] 选项 {len(opts)} 个，默认有名字、无模型的补了名、选谁显示谁的价格")
 
+    print("10) 释义浮层：正文上方一个按钮，点一次浮一次（不是只浮第一次），关掉就没按钮")
+    use_secrets(EMPTY_SECRETS)
+    at6 = new_app()
+    labels = [str(b.label) for b in at6.button]
+    assert "看释义（3 秒）" in labels, labels  # 默认 3 秒（1 秒读不完 10 个词）
+    assert "译整篇（1 次请求）" in labels, labels
+    # 两个按钮同在示例正文上方：出现的先后顺序里，「看释义」紧跟「译整篇」
+    assert labels.index("看释义（3 秒）") == labels.index("译整篇（1 次请求）") + 1, labels
+
+    from src import lexicon as lex_mod  # noqa: E402
+
+    if lex_mod.load(allow_nltk=False).available:
+        def gloss_btn(app):
+            return [b for b in app.button if str(b.label).startswith("看释义")][0]
+
+        gloss_btn(at6).click().run()
+        assert at6.session_state["gloss_clicks"] == 1, at6.session_state["gloss_clicks"]
+        body = texts(at6)
+        assert "gloss-row" in body, "浮层内容没渲染出来"
+        assert "10 个目标词" in body and "秒后自动收起" in body, body[-500:]
+        for word in ("ambiguous", "feasible", "concede"):
+            assert f"<b>{word}</b>" in body, f"{word} 不在浮层里"
+        assert not at6.exception, at6.exception
+
+        # 再点一次：计数器要变，才能换容器 key —— 同一个 key 时 CSS 动画不重播，
+        # 实测第二次点完浮层 opacity 仍是 0（「点一次能用，之后再也不出」）。
+        gloss_btn(at6).click().run()
+        assert at6.session_state["gloss_clicks"] == 2, at6.session_state["gloss_clicks"]
+        print("  [ok] 点两次 → 两次都换新容器（gloss_clicks 1→2），浮层带全部目标词")
+
+        [s for s in at6.slider if s.label == "释义停留（秒）"][0].set_value(1).run()
+        labels = [str(b.label) for b in at6.button]
+        assert "看释义（1 秒）" in labels, labels
+        print("  [ok] 停留秒数可调：1 秒 → 按钮文案跟着变")
+
+        [t for t in at6.toggle if t.label == "右侧释义浮层"][0].set_value(False).run()
+        assert not [b for b in at6.button if str(b.label).startswith("看释义")], "关掉后按钮该消失"
+        assert "gloss-row" not in texts(at6), "关掉后浮层不该还渲染"
+        print("  [ok] 关掉后按钮与浮层一起消失（不是藏起来）")
+    else:
+        assert not [b for b in at6.button if str(b.label).startswith("看释义")], "没词典不该给按钮"
+        print("  [ok] 本机没有词典文件：按钮不出现，也没有报错")
+
     print("\n全部通过")
     return 0
 
