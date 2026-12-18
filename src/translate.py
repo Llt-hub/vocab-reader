@@ -42,6 +42,13 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_NETWORK_RETRIES = 1
 BACKOFF_BASE = 0.8
 
+# 整篇一次翻的等待预算要跟着篇幅长：实测千问 200 词约 22 秒、591 词约 74 秒，
+# 固定的 30 秒会让「最需要整篇连贯」的长文必然超时失败（06 §2.24）。
+# 公式偏保守（0.13 秒/词 + 15 秒底），上限 180 秒——再长就不是「等一下」而是该改用法了。
+ARTICLE_TIMEOUT_BASE = 15.0
+ARTICLE_TIMEOUT_PER_WORD = 0.13
+ARTICLE_TIMEOUT_MAX = 180.0
+
 # 只要出现一个汉字就认为"确实译成中文了"；不要求整段全中文——专有名词、缩写、代码片段允许保留原样
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 # 整篇模式要求模型用 [1] [2] … 标段号；这里只认这个格式，认不出就降级，绝不猜
@@ -259,6 +266,18 @@ def _split_numbered(text: str, expected: int) -> list[str] | None:
     return [parts[i] for i in range(1, expected + 1)]
 
 
+def article_timeout(paragraphs: list[str], *, floor: float = DEFAULT_TIMEOUT) -> float:
+    """整篇一次翻的等待预算：按词数线性放大，最少沿用调用方给的 `floor`。
+
+    为什么不能用一个固定值：短文（200 词）实测 22 秒、长文（591 词）74 秒，
+    固定 30 秒会让长文必然超时——而长文恰恰是「整篇一次翻」最该顶上去的场景
+    （逐段翻时跨段指代会悬空）。
+    """
+    words = sum(len((p or "").split()) for p in paragraphs)
+    auto = ARTICLE_TIMEOUT_BASE + ARTICLE_TIMEOUT_PER_WORD * words
+    return min(ARTICLE_TIMEOUT_MAX, max(float(floor), auto))
+
+
 def translate_article(
     paragraphs: list[str],
     *,
@@ -313,9 +332,10 @@ def translate_article(
     ]
 
     last: LLMError | None = None
+    budget = article_timeout(texts, floor=timeout)
     for attempt in range(max(0, network_retries) + 1):
         try:
-            result = backend.chat(messages, timeout=timeout)
+            result = backend.chat(messages, timeout=budget)
         except LLMError as exc:
             last = exc
             if not exc.retryable or attempt >= network_retries:

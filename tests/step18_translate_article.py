@@ -47,9 +47,11 @@ class FakeBackend:
     def __init__(self, script: list[object]) -> None:
         self.script = list(script)
         self.calls: list[list[dict]] = []
+        self.timeouts: list[float] = []
 
     def chat(self, messages, *, timeout=60.0, on_delta=None) -> ChatResult:
         self.calls.append(messages)
+        self.timeouts.append(timeout)
         item = self.script[min(len(self.calls) - 1, len(self.script) - 1)]
         if isinstance(item, Exception):
             raise item
@@ -144,6 +146,30 @@ def main() -> int:
         )
         assert r9.ok and r9.parts == ["这是一段单独的中文译文。"], r9
         print("  [ok] 单段不强制 [1]")
+
+        print("9) 长文的等待预算随篇幅放大（固定 30 秒会让长文必然超时）")
+        long_paras = [
+            " ".join(["word"] * 100) + f" sentence {i}." for i in range(6)
+        ]  # 6 段 × 101 词 ≈ 606 词
+        budget = translate.article_timeout(long_paras)
+        assert budget > translate.DEFAULT_TIMEOUT, f"长文预算没放大：{budget}"
+        assert budget <= translate.ARTICLE_TIMEOUT_MAX, f"预算超过上限：{budget}"
+        too_long = translate.article_timeout([" ".join(["word"] * 2000)])
+        assert too_long == translate.ARTICLE_TIMEOUT_MAX, f"超长文该封顶：{too_long}"
+        short = translate.article_timeout(["a few words only"])
+        assert short == translate.DEFAULT_TIMEOUT, f"短文不该被放大：{short}"
+
+        named = "\n\n".join(f"[{i}] 第{i}段译文。" for i in range(1, 7))
+        b10 = be(named)
+        r10 = translate.translate_article(
+            long_paras, backend=b10, **{**kw, "day": "2026-12-24"}
+        )
+        assert r10.ok and len(r10.parts) == 6, r10
+        assert b10.timeouts and b10.timeouts[0] == budget, (
+            f"发请求用的超时 {b10.timeouts} 与预算 {budget} 不一致"
+        )
+        print(f"  [ok] 606 词预算 {budget:.0f}s（短文档 30s、上限 {translate.ARTICLE_TIMEOUT_MAX:.0f}s），"
+              f"请求确实带的是这个值")
 
     print("\n全部通过：整篇一次翻对齐、降级、缓存、隔离都符合 04 §15.9")
     return 0

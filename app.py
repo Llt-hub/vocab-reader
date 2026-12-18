@@ -293,9 +293,14 @@ def _translate_whole_bar(plains: list[str], *, provider: str, model: str, key: s
         key=f"whole-{key}",
         help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到",
     )
+    words = sum(len(p.split()) for p in plains)
+    tail = ""
+    if words >= 300:
+        # 长文实测 591 词约 74 秒（06 §2.24）：先把预期说出来，别让人以为卡死
+        tail = f"这篇 {words} 词，整篇翻大约要 {round(5 + 0.12 * words)} 秒，别急着刷新。"
     st.caption(
         "整篇翻译让代词、承接词、术语前后一致；下面的每段也能单独点——"
-        "单独翻更省，但「她」「它们」这类指代可能悬空。"
+        "单独翻更省，但「她」「它们」这类指代可能悬空。" + tail
     )
 
     note = st.session_state.get(WHOLE_NOTE)
