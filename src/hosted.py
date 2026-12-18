@@ -2,7 +2,7 @@
 
 为什么放在这里而不是散进 app.py：
 - 本机跑（双击 `启动.bat`）时这两件事都应该安静地不生效——本地那份 `secrets.toml` 是用户自己填的，
-  被云端模板顶掉是灾难；本地也不该有「每天 5 篇」这种限制。
+  被云端模板顶掉是灾难；本地也不该有「每天 4 篇」这种限制。
 - 判断依据只有一个：平台 Secrets 里写了 `hosted = true`（或环境变量 `VOCAB_READER_HOSTED=1`）。
 
 密钥不落日志、不落仓库：`secrets.toml` 已在 `.gitignore` 里；`data/` 同样被忽略，用量记录只留本机。
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import paths
 
-DEFAULT_LIMIT = 5
+DEFAULT_LIMIT = 4
 USAGE_DIR = paths.DATA_DIR / "usage"
 
 
@@ -81,7 +81,7 @@ def env_secrets(environ: dict[str, str] | None = None) -> dict:
 
     认这几个名字（前缀统一，避免和别的应用撞车）：
     - `VOCAB_READER_HOSTED=1`            开托管模式（限额、共 key 提示）
-    - `VOCAB_READER_DAILY_LIMIT=5`       每位访客每天几篇，不填按 5
+    - `VOCAB_READER_DAILY_LIMIT=4`       每位访客每天几篇，不填按 4
     - `VOCAB_READER_PROVIDER=qwen`       用哪一家，不填按 qwen
     - `VOCAB_READER_API_KEY=sk-...`      密钥，填了才算配好
     - `VOCAB_READER_BASE_URL=...`        可选，兼容接口的地址

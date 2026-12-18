@@ -554,7 +554,7 @@ def main() -> None:
         if on_hosted:
             # 公共站点用的是项目侧那把 key，说清楚配额，别让人写到一半被拦下来。
             # 用 st.empty 占位：侧边栏比按钮先渲染，生成完要原地刷新这个数字，
-            # 否则刚用掉一篇还显示「还剩 5 篇」，看着像没扣。
+            # 否则刚用掉一篇还显示旧数字，看着像没扣。
             quota_slot = st.empty()
 
             def _quota_text() -> str:

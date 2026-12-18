@@ -47,7 +47,7 @@ src/                整个包
 | `VOCAB_READER_PROVIDER` | `qwen` | 否，默认就是 qwen |
 | `VOCAB_READER_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 否，但要连千问就得填 |
 | `VOCAB_READER_MODEL` | `qwen3.8-flash` | 否，默认取配置里的 |
-| `VOCAB_READER_DAILY_LIMIT` | `5` | 否，默认 5 |
+| `VOCAB_READER_DAILY_LIMIT` | `4` | 否，默认 4 |
 
 生成出来的等价 TOML（`hosted.adopt_secrets()` 在容器里自动写一份，方便 `config` 老路径直接读）：
 
@@ -65,8 +65,9 @@ model = "qwen3.8-flash"
 
 - 地址形如 `https://modelscope.cn/studios/AdrianLee/vocab-reader`；
 - 免费实例**闲置也会休眠**，只是国内访问不需要翻墙，唤醒比以前快；
-- 容器重建后 `data/usage/*.json` 会重置，也就是「每天 5 篇」的计数会归零——
-  这是免费托管的常态，真要长期统计得把用量写到外部存储；
+- 容器重建后 `data/usage/*.json` 会重置，也就是「每天 4 篇」的计数会归零——
+  两个入口（魔搭 + Streamlit）各存各的用量，所以实际上限是「两边相加」；
+  要真按天跨平台算，得把用量写到外部存储，这一版没做。
 - 日志在空间的「日志」标签里，`[vocab-reader]` 开头的行是我们自己的埋点
   （`VISIT` / `GEN` / `OK` / `FAIL` / `DENY`）。
 
