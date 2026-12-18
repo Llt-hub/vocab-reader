@@ -1,0 +1,73 @@
+# 部署到魔搭创空间（国内可达的那个入口）
+
+为什么要多这一个入口：Streamlit Community Cloud 的域名解析到 Google Cloud
+（实测 `35.201.127.49`、响应头 `Via: 1.1 google`、无 AAAA 记录），国内手机流量下
+基本连不上，校园网能通但首屏要等 20 秒左右。创空间在国内直连，且免费、免备案。
+
+## 空间里要有什么
+
+上传到「空间文件」的东西只有这几样，别把 `.venv`、`.git`、`data/` 拖进去：
+
+```
+app.py              入口，创空间的 Streamlit SDK 认这个名字
+requirements.txt    只有 streamlit（和 Python < 3.11 时的 tomli）
+models.toml         模型清单
+prices.toml         价格参考
+src/                整个包
+.streamlit/config.toml   可选，只关了用量上报
+```
+
+`data/`、`.streamlit/secrets.toml` 都在 `.gitignore` 里，**不要上传**：前者是本地生成记录，
+后者是密钥，云端用环境变量给。
+
+## 部署设置怎么选
+
+- 应用部署框架：**Streamlit**
+- 关联云资源：**免费 CPU**（按需分配，2 vCPU / 8 GB）
+- 镜像版本：默认那个 py312 即可（3.11+ 自带 `tomllib`，不用装 tomli）
+
+## 密钥：填「密文变量」
+
+创空间没有 `secrets.toml` 这个概念，它给的是环境变量。那一页上有两组：
+
+- **明文变量**：对外可见，别放 key；
+- **密文变量**：加密，等价于 Streamlit Cloud 的 secrets。
+
+`app.py` 会把环境变量翻译成和 Secrets 一样的三层结构（见 `src/hosted.py`
+里的 `env_secrets()`），所以填这几项就够：
+
+| 变量名 | 值 | 必填 |
+| --- | --- | --- |
+| `VOCAB_READER_HOSTED` | `1` | 是（不开这个就不限额、不显示共 key 提示） |
+| `VOCAB_READER_API_KEY` | 你的千问 key，`sk-` 开头 | 是 |
+| `VOCAB_READER_PROVIDER` | `qwen` | 否，默认就是 qwen |
+| `VOCAB_READER_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 否，但要连千问就得填 |
+| `VOCAB_READER_MODEL` | `qwen3.8-flash` | 否，默认取配置里的 |
+| `VOCAB_READER_DAILY_LIMIT` | `5` | 否，默认 5 |
+
+生成出来的等价 TOML（`hosted.adopt_secrets()` 在容器里自动写一份，方便 `config` 老路径直接读）：
+
+```toml
+[llm]
+provider = "qwen"
+
+[provider.qwen]
+api_key = "sk-..."
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+model = "qwen3.8-flash"
+```
+
+## 部署完之后
+
+- 地址形如 `https://modelscope.cn/studios/AdrianLee/vocab-reader`；
+- 免费实例**闲置也会休眠**，只是国内访问不需要翻墙，唤醒比以前快；
+- 容器重建后 `data/usage/*.json` 会重置，也就是「每天 5 篇」的计数会归零——
+  这是免费托管的常态，真要长期统计得把用量写到外部存储；
+- 日志在空间的「日志」标签里，`[vocab-reader]` 开头的行是我们自己的埋点
+  （`VISIT` / `GEN` / `OK` / `FAIL` / `DENY`）。
+
+## 两处别踩
+
+1. 上传时**文件结构要平**：`app.py` 必须在根目录，`src/` 是同级文件夹，
+   不能套一层 `vocab-reader/` 目录，否则入口找不到。
+2. 密文变量改完要点「保存」，再点「确认并部署」，否则容器拿不到新值。

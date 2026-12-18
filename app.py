@@ -74,15 +74,24 @@ SAMPLE = "ambiguous, coherent, empirical, feasible, legitimate, compensate"
 # ---------- 配置相关 ----------
 
 def _secrets_raw() -> dict:
-    """托管平台给的 Secrets（本地跑时通常是空字典，读不到就当没有）。
+    """平台给的那份配置，拼成一个统一的字典。
 
-    只管「平台给了一份配置」这一种情况；本机用户填的是 `.streamlit/secrets.toml`，
-    走的是 `config` 的老路径，两者不互相干扰。
+    两个来源，谁先谁后都行：Streamlit Community Cloud 给 `st.secrets`，
+    魔搭创空间这类平台给环境变量（`VOCAB_READER_*`）。本机用户填的是
+    `.streamlit/secrets.toml`，走 `config` 的老路径，三者不互相干扰。
     """
     try:
-        return {key: st.secrets[key] for key in st.secrets}
+        raw = {key: st.secrets[key] for key in st.secrets}
     except Exception:  # 没有 secrets.toml 时 Streamlit 会直接抛异常
-        return {}
+        raw = {}
+    from_env = hosted.env_secrets()
+    for key, value in from_env.items():
+        if key not in raw:
+            raw[key] = value
+        elif isinstance(value, dict) and isinstance(raw.get(key), dict):
+            for inner_key, inner_value in value.items():
+                raw[key].setdefault(inner_key, inner_value)
+    return raw
 
 
 def _visitor_info() -> tuple[str, str]:

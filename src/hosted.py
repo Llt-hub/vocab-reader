@@ -69,6 +69,50 @@ def daily_limit(raw: dict | None, default: int = DEFAULT_LIMIT) -> int:
     return limit if limit > 0 else default
 
 
+ENV_PREFIX = "VOCAB_READER_"
+
+
+def env_secrets(environ: dict[str, str] | None = None) -> dict:
+    """把平台的环境变量翻译成和 Secrets 一样的三层结构。
+
+    为什么要有这一层：Streamlit Community Cloud 给的是 `st.secrets`，魔搭创空间、
+    大部分国内平台给的是环境变量。翻译成同一个字典之后，`toml_from_secrets`、
+    `is_hosted`、`config` 全都不用改，两边的代码路径完全一样。
+
+    认这几个名字（前缀统一，避免和别的应用撞车）：
+    - `VOCAB_READER_HOSTED=1`            开托管模式（限额、共 key 提示）
+    - `VOCAB_READER_DAILY_LIMIT=5`       每位访客每天几篇，不填按 5
+    - `VOCAB_READER_PROVIDER=qwen`       用哪一家，不填按 qwen
+    - `VOCAB_READER_API_KEY=sk-...`      密钥，填了才算配好
+    - `VOCAB_READER_BASE_URL=...`        可选，兼容接口的地址
+    - `VOCAB_READER_MODEL=...`           可选，模型名
+    """
+    env = os.environ if environ is None else environ
+    raw: dict = {}
+
+    if _truthy(env.get(f"{ENV_PREFIX}HOSTED")):
+        raw["hosted"] = True
+    limit = (env.get(f"{ENV_PREFIX}DAILY_LIMIT") or "").strip()
+    if limit:
+        raw["daily_limit"] = limit
+
+    api_key = (env.get(f"{ENV_PREFIX}API_KEY") or "").strip()
+    if not api_key:
+        return raw  # 没密钥就当没配，别写出半截 [provider.x]
+
+    name = (env.get(f"{ENV_PREFIX}PROVIDER") or "").strip() or "qwen"
+    entry: dict = {"api_key": api_key}
+    base_url = (env.get(f"{ENV_PREFIX}BASE_URL") or "").strip()
+    model = (env.get(f"{ENV_PREFIX}MODEL") or "").strip()
+    if base_url:
+        entry["base_url"] = base_url
+    if model:
+        entry["model"] = model
+    raw["llm"] = {"provider": name}
+    raw["provider"] = {name: entry}
+    return raw
+
+
 def fingerprint(text: str) -> str:
     """访客标识只存指纹：日志/用量文件里不该出现真实 IP。"""
     digest = hashlib.sha256(text.strip().lower().encode("utf-8")).hexdigest()
