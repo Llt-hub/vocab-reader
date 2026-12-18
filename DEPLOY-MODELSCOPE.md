@@ -72,6 +72,39 @@ model = "qwen3.8-flash"
 - 日志在空间的「日志」标签里，`[vocab-reader]` 开头的行是我们自己的埋点
   （`VISIT` / `GEN` / `OK` / `FAIL` / `DENY`）。
 
+## 改代码：走 Git，别一个文件一个文件传
+
+空间页「空间文件 → 通过 Git 上传」给的是同一个仓库的地址（`oauth2:<令牌>@...vocab-reader.git`），
+配一次之后，以后改完本地就是一条命令。这条路的真正价值不只是省点上传动作：
+**`.streamlit/config.toml` 在网页界面里只能删除、不能编辑**，只有 Git 能把它写进去。
+
+空间里的 `master` 是**受保护分支，不允许强推**（`pre-receive hook declined:
+You are not allowed to force push code to a protected branch`），而本地历史与空间历史毫无关系，
+所以不能直接把 `main` 推过去。做法是维护一个只放运行文件的 `space` 分支：
+
+```powershell
+# 一次配置
+git remote add modelscope "https://oauth2:<令牌>@www.modelscope.cn/studios/AdranLee/vocab-reader.git"
+git fetch modelscope master
+git switch -c space modelscope/master          # 从空间现有内容起家，历史可快进
+
+# 每次同步（在 space 分支上）
+git checkout main -- app.py src .streamlit/config.toml requirements.txt models.toml prices.toml examples
+git commit -m "同步运行文件：<这次改了什么>"
+git push modelscope space:master
+git switch main                                 # 回到开发分支，别在 space 上写代码
+```
+
+四条必须记住的：
+
+1. **只搬运行文件**。`docs/`、`tests/`、`tools/` 不进空间，`data/` 本来就在 `.gitignore` 里；
+   `examples/` 要带上——离线示例后端靠它（没有 key 时页面走的就是这条路）。
+2. **分支名是 `master`**，本地是 `main`，写 `git push modelscope space:master`。
+3. **令牌在地址里**，会落到本地 `.git/config`，不进版本库、不会被推到 GitHub；
+   但整个项目目录别打包外发。
+4. **推完点右上「重新部署」**。推送只保证空间的文件列表更新，不代表容器里的进程重启。
+   `README.md` / `.gitignore` 由平台自己维护，我们不动它们。
+
 ## 两处别踩
 
 1. 上传时**文件结构要平**：`app.py` 必须在根目录，`src/` 是同级文件夹，
