@@ -466,6 +466,14 @@ def main() -> None:
 
     st.title("vocab-reader")
     st.caption("把自己正在背的单词变成一篇英文短文，看看它们真的用上了几个。")
+    if on_hosted:
+        # 免费实例没人用时会睡着，第一次来的人常把它当成「打不开」直接走掉。
+        # 侧边栏那句手机上要展开才看得到，所以这里再放一行，位置最显眼。
+        st.caption(
+            "⏳ 第一次打开可能要等半分钟：没人用的时候它会睡过去。"
+            "如果页面停在 “Zzzz” 或者有个「Yes, get this app back up!」按钮，点一下它，"
+            "等 30 秒再刷新就能用；之后一直很快。"
+        )
 
     ready = _transport_ready()
     providers = _providers()
