@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -22,7 +23,7 @@ import streamlit as st
 from streamlit import runtime
 
 from src import (chunks, cli, candidates, config, highlight, hosted, importer, lexicon, paths,
-                 pricing, records)
+                 pricing, records, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -228,6 +229,228 @@ def _article_markdown(record) -> str:
     return highlight.mark(record.article, record.pack.words, "markdown")
 
 
+def _paragraphs(text: str) -> list[str]:
+    return [p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()]
+
+
+def _article_blocks(record) -> list[tuple[str, str | None]]:
+    """逐段拆开，给「段落下方的翻译条」用。返回 [(markdown, 纯文本或 None)]。
+
+    `None` 表示这一块是小标题（「第 N 篇」），不是正文，不该有翻译条——
+    给它加一条，点开只会看到「第 1 篇」被译成一句废话。
+    高亮必须按「篇内词表」标：分篇时每篇只用到自己的那批词，拿整张词表去标，
+    加粗的词会多出来，和逐篇覆盖率的数字对不上。
+    """
+    blocks: list[tuple[str, str | None]] = []
+    if record.parts:
+        for part in record.parts:
+            head = f"**第 {part['index']} 篇（{len(part['words'])} 词 · 覆盖 {part['coverage']:.0%}）**"
+            blocks.append((head, None))
+            for para in _paragraphs(part["article"]):
+                blocks.append((highlight.mark(para, part["words"], "markdown"), para))
+    else:
+        for para in _paragraphs(record.article):
+            blocks.append((highlight.mark(para, record.pack.words, "markdown"), para))
+    return blocks
+
+
+# 已翻好的段落放在会话里：同一次会话里翻回去看、改设置重跑，都不该再花一次钱
+TRANSLATE_STATE = "translations"
+# 收起过的段落（细线再点一次 = 把中文藏回去）：细线常驻，才能再点开
+TRANSLATE_HIDDEN = "translations_hidden"
+# 整篇一次翻失败时的说明（模型没按段返回时，整块文本放在这里，不硬塞进某一段）
+WHOLE_NOTE = "translation_whole_note"
+
+
+@st.cache_resource(show_spinner=False)
+def _translator(provider: str, model: str):
+    """翻译和生成共用同一套后端配置，但**不共用同一次请求**（04 §15.1）。"""
+    try:
+        cfg = cli.resolve_config(config.BACKEND_AUTO, provider=provider, model=model)
+        return cli.build_backend(cfg.backend, cfg), ""
+    except cli.CliError as exc:
+        return None, str(exc)
+
+
+def _plain_groups(record) -> list[list[str]]:
+    """正文按「篇」分组，组内按段：分篇 3 篇就是 3 组，单篇就是 1 组。
+
+    翻译要跟着这个结构走（04 §15.10）：分篇的每篇是各自词表的独立短文，
+    把三篇的段落合成一次请求既慢（实测 591 词 74 秒）又「一篇失败全篇空」。
+    """
+    if record.parts:
+        return [_paragraphs(part["article"]) for part in record.parts]
+    return [_paragraphs(record.article)]
+
+
+def _translate_whole_bar(groups: list[list[str]], *, provider: str, model: str, key: str) -> None:
+    """正文上方那行「一次请求译完整篇」。
+
+    整篇一次翻的意义只在连贯：代词、承接词、术语有全文才定得下来（04 §15.9）。
+    它**不**改变生成链路——文章定稿后才翻，补轮重写也不会让译文变成旧稿的。
+    翻完仍然折叠：每段还是要你点一下才展开，只是那时是 0 请求。
+
+    分篇（≥2 篇）时按篇各发一次、并发上限 3（04 §15.10）：篇与篇之间没有指代关系，
+    合起来翻只是把等待相加；按篇发还能让某一篇失败时其余篇照常显示。
+    """
+    groups = [[p for p in group if p.strip()] for group in groups]
+    groups = [group for group in groups if group]
+    if not groups:
+        return
+    plains = [p for group in groups for p in group]
+    store: dict[str, str] = st.session_state.setdefault(TRANSLATE_STATE, {})
+    hidden: set[str] = st.session_state.setdefault(TRANSLATE_HIDDEN, set())
+    keys = [translate.cache_key(p, provider=provider, model=model) for p in plains]
+    if all(k in store for k in keys):
+        return  # 已经全篇都在了，这一行就没必要占版面
+
+    parts_count = len(groups)
+    clicked = st.button(
+        f"译整篇（{parts_count} 篇 · {parts_count} 次请求）" if parts_count > 1
+        else "译整篇（1 次请求）",
+        key=f"whole-{key}",
+        help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到",
+    )
+    words = sum(len(p.split()) for p in plains)
+    tail = ""
+    if words >= 300:
+        # 长文实测 591 词约 74 秒（06 §2.24）：先把预期说出来，别让人以为卡死
+        est = round(5 + 0.12 * words) if parts_count == 1 else round(5 + 0.12 * words / parts_count)
+        tail = (f"这篇 {words} 词，整篇翻大约要 {est} 秒，别急着刷新。"
+                if parts_count == 1 else
+                f"全文 {words} 词，按篇并发翻大约要 {est} 秒，别急着刷新。")
+    st.caption(
+        "整篇翻译让代词、承接词、术语前后一致；下面的每段也能单独点——"
+        "单独翻更省，但「她」「它们」这类指代可能悬空。" + tail
+    )
+
+    note = st.session_state.get(WHOLE_NOTE)
+    if note:
+        message, whole = note
+        st.warning(message)
+        if whole:
+            with st.expander("整篇译文（模型没按段返回，没有硬塞进段落里）"):
+                st.write(whole)
+
+    if not clicked:
+        return
+    st.session_state.pop(WHOLE_NOTE, None)
+    backend, why = _translator(provider, model)
+    if backend is None:
+        st.session_state[WHOLE_NOTE] = (f"翻译失败：没有可用的模型配置（{why}）", "")
+        st.rerun()
+        return
+
+    if parts_count == 1:
+        with st.spinner("整篇翻译中…"):
+            result = translate.translate_article(
+                plains, backend=backend, provider=provider, model=model
+            )
+        _log("TRW", who=_visitor()[:6], ok=result.ok, cached=result.cached,
+             kind=result.kind or "-")
+        if result.ok:
+            for cache_id, part in zip(keys, result.parts):
+                store[cache_id] = part
+                hidden.add(cache_id)  # 先收着：仍然要点开才看得到
+        else:
+            st.session_state[WHOLE_NOTE] = (result.message, result.whole)
+        st.rerun()
+        return
+
+    # 分篇：按篇并发，进度「第 k/N 篇」；每篇失败只影响自己
+    bar = st.progress(0.0, text=f"0/{parts_count} 篇")
+    done = {"n": 0}
+
+    def report(index: int, total: int, result) -> None:
+        done["n"] += 1
+        bar.progress(done["n"] / total, text=f"{done['n']}/{total} 篇")
+
+    results = translate.translate_parts(
+        groups, backend=backend, provider=provider, model=model, on_done=report
+    )
+
+    failures: list[str] = []
+    raws: list[str] = []
+    cursor = 0
+    for index, (group, result) in enumerate(zip(groups, results), start=1):
+        if result.ok and len(result.parts) == len(group):
+            for cache_id, part in zip(keys[cursor:cursor + len(group)], result.parts):
+                store[cache_id] = part
+                hidden.add(cache_id)
+        else:
+            failures.append(f"第 {index} 篇没翻成：{result.message or '未知原因'}")
+            if result.whole:
+                raws.append(f"〔第 {index} 篇〕\n{result.whole}")
+        cursor += len(group)
+        _log("TRW", who=_visitor()[:6], ok=result.ok, cached=result.cached,
+             kind=result.kind or "-", part=index)
+
+    bar.empty()
+    if failures:
+        st.session_state[WHOLE_NOTE] = ("\n\n".join(failures), "\n\n".join(raws))
+    st.rerun()
+
+
+
+def _translate_strip(paragraph: str, *, provider: str, model: str, key: str) -> None:
+    """段落下方那条「不写字」的可点细线：点一下出中文，再点同一段收起来。
+
+    细线一直在：翻过的段再点就是收起/展开，不发请求、不花钱。
+    """
+    store: dict[str, str] = st.session_state.setdefault(TRANSLATE_STATE, {})
+    hidden: set[str] = st.session_state.setdefault(TRANSLATE_HIDDEN, set())
+    cache_id = translate.cache_key(paragraph, provider=provider, model=model)
+    if cache_id in store and cache_id not in hidden:
+        # 译文单独套一层容器，只为了给它留出「属于上一段」的间距与字号
+        with st.container(key=f"trtxt-{key}"):
+            st.caption(store[cache_id])
+
+    # 细线必须锁在一个容器里：`.st-key-*` 是 Streamlit 给容器的类名，
+    # 有了它才能只把这一条压到 12px，而不牵连「生成文章」那个按钮。
+    with st.container(key=f"trbar-{key}"):
+        clicked = st.button(
+            " ",
+            key=f"trbtn-{key}",
+            help="点一下，看这段的中文",
+            type="tertiary",
+        )
+    if not clicked:
+        return
+    if cache_id in store:
+        # 已经有译文了：这一下是收起 / 再展开，纯前端，不问模型
+        if cache_id in hidden:
+            hidden.discard(cache_id)
+        else:
+            hidden.add(cache_id)
+        st.rerun()
+        return
+
+    backend, why = _translator(provider, model)
+    if backend is None:
+        store[cache_id] = f"翻译失败：没有可用的模型配置（{why}）"
+        st.rerun()
+        return
+
+    with st.spinner("翻译中…"):
+        result = translate.translate_paragraph(
+            paragraph, backend=backend, provider=provider, model=model
+        )
+    store[cache_id] = result.text if result.ok else result.message
+    _log("TR", who=_visitor()[:6], ok=result.ok, cached=result.cached, kind=result.kind or "-")
+    st.rerun()
+
+
+def _show_article(record, *, provider: str = "", model: str = "") -> None:
+    """正文逐段渲染，每段下面挂一条翻译细线（默认就在，不藏起来）。"""
+    blocks = _article_blocks(record)
+    _translate_whole_bar(_plain_groups(record), provider=provider, model=model, key="main")
+    for index, (markdown, plain) in enumerate(blocks):
+        st.markdown(markdown)
+        if plain:
+            _translate_strip(plain, provider=provider, model=model, key=str(index))
+
+
+
 def _generate(
     words_text: str,
     *,
@@ -293,7 +516,8 @@ def _generate(
     )
     elapsed = time.perf_counter() - started
     caption.empty()
-    placeholder.markdown(_article_markdown(record))
+    # 流式阶段先整段铺；结束后清空，交给 _show_article 逐段渲染（每段下面才有翻译条）
+    placeholder.empty()
     return record, path, note, elapsed, dropped
 
 
@@ -378,11 +602,22 @@ DEMO_ARTICLE = (
 )
 
 
-def _show_demo() -> None:
+def _show_demo(*, provider: str = "", model: str = "") -> None:
     st.divider()
     st.markdown("#### 先看一篇现成的：这就是它给你的东西")
     st.caption(f"示例词表：{DEMO_WORDS}")
-    st.markdown(DEMO_ARTICLE)
+    # 示例也逐段渲染并挂细线：第一次来的人先摸到「能点」，再自己去生成。
+    # 翻译走的还是同一套按段请求 + 缓存，只是段落原文里不能带 `**` 高亮标记。
+    demo_plains = [para.replace("**", "") for para in _paragraphs(DEMO_ARTICLE)]
+    _translate_whole_bar([demo_plains], provider=provider, model=model, key="demo")
+    for index, para in enumerate(_paragraphs(DEMO_ARTICLE)):
+        st.markdown(para)
+        _translate_strip(
+            para.replace("**", ""),
+            provider=provider,
+            model=model,
+            key=f"demo-{index}",
+        )
 
     c1, c2, c3 = st.columns(3)
     c1.metric("覆盖率", "100%", "6/6 个词")
@@ -555,6 +790,58 @@ MOBILE_CSS = """
   [data-testid="stTable"] tr > *:nth-child(2) { width: 28% !important; }
   [data-testid="stTable"] tr > *:nth-child(3) { width: 14% !important; }
   [data-testid="stTable"] tr > *:nth-child(4) { width: 34% !important; }
+}
+
+/* 段落翻译条：一条 10px 的细线，不写字，点一下出中文。
+   只锁在 .st-key-trbar-* 容器里——Streamlit 给 st.container(key=...) 的类名是 st-key-<key>，
+   有了它才能只压这一条，而不牵连「生成文章」那个按钮。 */
+[class*="st-key-trbar-"] {
+  margin: -4px 0 0 0;
+  width: 100% !important;
+}
+/* help= 会额外渲染一个「?」提示图标按钮，一并被上面的宽度规则撑开了，
+   结果每段下面变成两条线。这里把它藏掉：细线本来就不写字，提示交给点击后的结果。 */
+[class*="st-key-trbar-"] [data-testid="stTooltipIcon"] {
+  display: none !important;
+}
+/* 三层都得撑满：容器 → stButton 外壳 → 按钮本身。
+   只给 button 设 width:100% 没用，它的父级是 inline-flex，宽度由内容（这里 font-size:0）决定，
+   实测只有 16px 宽——一条 16px 的短杠，不是一条线，手机上还点不准。 */
+[class*="st-key-trbar-"] > div,
+[class*="st-key-trbar-"] [data-testid="stButton"],
+[class*="st-key-trbar-"] [data-testid="stButton"] > div,
+[class*="st-key-trbar-"] .stTooltipHoverTarget {
+  width: 100% !important;
+  display: block !important;
+}
+[class*="st-key-trbar-"] button {
+  display: block !important;
+  height: 12px !important;
+  min-height: 12px !important;
+  max-height: 12px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-top: 1px dashed rgba(140, 140, 140, 0.5) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  width: 100% !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+[class*="st-key-trbar-"] button:hover {
+  border-top-color: rgba(140, 140, 140, 0.95) !important;
+  background: rgba(140, 140, 140, 0.06) !important;
+}
+[class*="st-key-trbar-"] button:focus {
+  box-shadow: none !important;
+}
+/* 译文：跟在英文段下面，读起来要像"这一段的中文"，别像另一段正文 */
+[class*="st-key-trtxt-"] {
+  margin: -10px 0 2px 0;
+}
+[class*="st-key-trtxt-"] p {
+  font-size: 0.86rem !important;
+  line-height: 1.6 !important;
 }
 </style>
 """
@@ -788,20 +1075,21 @@ def main() -> None:
                             # 这一篇已经扣掉了，侧边栏立刻改成真实剩余
                             quota_slot.caption(_quota_text())
                         st.divider()
+                        _show_article(record, provider=provider, model=model)
                         _show_result(record, path, note, elapsed, show_path=not on_hosted)
 
         # 点过一次之后，重跑页面（比如改设置）也要能看到上一次的结果
         elif st.session_state.get("last"):
             record, path, note, elapsed = st.session_state["last"]
             st.divider()
-            st.markdown(_article_markdown(record))
+            _show_article(record, provider=provider, model=model)
             _show_result(record, path, note, elapsed, show_path=not on_hosted)
 
         # 还没生成、也还没贴词：先把成品摆出来，别让访客拿二十秒去赌这个项目值不值得试
         if not go and not st.session_state.get("last") and not words_text.strip():
             # 小屏幕上示例会落到折叠线以下，先在按钮下面给一句指路
             st.caption("↓ 下面这篇是预置示例，不用额度、不用等：先看它给什么，再贴你自己的词。")
-            _show_demo()
+            _show_demo(provider=provider, model=model)
 
     with tab_history:
         _history_tab()

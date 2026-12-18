@@ -34,6 +34,10 @@ from src import paths  # noqa: E402
 EMPTY_SECRETS = Path(tempfile.mkdtemp()) / "empty_secrets.toml"
 EMPTY_SECRETS.write_text("[llm]\nbackend = \"auto\"\n", encoding="utf-8")
 
+# 翻译缓存指到临时目录：否则会读到本机 data/translate 里真跑过的译文，
+# 断言「离线示例翻不出中文」就时灵时不灵（缓存命中时它其实是中文）。
+paths.TRANSLATE_DIR = Path(tempfile.mkdtemp()) / "translate"
+
 READY_SECRETS = Path(tempfile.mkdtemp()) / "ready_secrets.toml"
 READY_SECRETS.write_text(
     """
@@ -101,6 +105,16 @@ def main() -> int:
     assert "示例文本" in body and "api_key" in body, body[:500]
     print("  [ok] 有「会走离线示例 + 怎么填 key」的提示")
 
+    print("1b) 示例文章也逐段渲染，每段一条翻译细线（第一次来的人先摸到功能）")
+    demo_strips = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(demo_strips) >= 2, f"示例文章下面没有细线：按钮数 {len(at.button)}"
+    demo_strips[0].click().run()
+    demo_body = texts(at)
+    # 离线示例后端只会回正文，翻译层应判成「不是中文」而不是报错
+    assert "翻译失败" in demo_body, demo_body[-600:]
+    assert not at.exception, at.exception
+    print(f"  [ok] 示例文章 {len(demo_strips)} 段各一条细线，点开给了明确原因")
+
     print("2) 贴脏词表：能解析，且丢掉的东西会列出来")
     at.text_area(key="words").set_value(
         "1. abandon 放弃\n2) ABANDON\ngive up 放弃\nnaive, lasting; genuine"
@@ -145,6 +159,163 @@ def main() -> int:
     else:
         assert not at.table, "词典缺失时不该渲染空表"
         print("  [ok] 本机没有词典文件：整块不显示，也没有报错")
+
+    print("4c) 段落翻译条：每段一条、点一条只翻一段、再点收起")
+    strips = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert strips, f"结果页没有翻译条，按钮数 {len(at.button)}"
+    # 每段一条：示例词表生成的文章 3–4 段，条数与正文段落数一致（不按词数、不按篇数）
+    assert 2 <= len(strips) <= 8, f"条数异常：{len(strips)}"
+    strips[0].click().run()
+    body = texts(at)
+    # 离线示例后端返回英文，翻译层应判成「不是中文」并把原因写在段落下面，而不是报错
+    assert "翻译失败" in body, body[-800:]
+    assert "不是中文" in body, body[-800:]
+    assert not at.exception, at.exception
+    errs = [str(e.value) for e in at.error]
+    assert not any("翻译" in e for e in errs), "翻译失败不该把页面打成红色错误"
+    print(f"  [ok] {len(strips)} 条细线，点第 1 条只出 1 段提示：「翻译失败：返回的不是中文」")
+
+    print("4d) 细线常驻：翻过的段落可以再点收起，收起不发请求也不清掉译文")
+    after = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(after) == len(strips), f"翻完细线消失了：{len(strips)} → {len(after)}"
+    store = dict(at.session_state["translations"])
+    after[0].click().run()
+    assert dict(at.session_state["translations"]) == store, "收起时不该重新请求、不该改译文"
+    assert at.session_state["translations_hidden"], "收起状态没记下来"
+    assert "不是中文" not in texts(at), "收起后提示还留在页面上"
+    after[0].click().run()  # 再点一次展开
+    assert "不是中文" in texts(at), "再展开后译文没回来"
+    assert not at.exception, at.exception
+    print(f"  [ok] 收起 → 展开两下都不发请求，译文仍是原来那条（{len(store)} 条缓存）")
+
+    print("4e) 整篇一次翻：一次拿全文，逐段仍折叠；单段入口写明连贯性代价")
+    from src import translate as tr_mod  # noqa: E402
+
+    body = texts(at)
+    assert "指代可能悬空" in body, "单段翻译的连贯性提醒没写出来"
+    real_article = tr_mod.translate_article
+    calls = {"n": 0}
+
+    def fake_article(paragraphs, **kw):  # 不联网：直接按段数给一份中文
+        calls["n"] += 1
+        return tr_mod.ArticleTranslation(
+            ok=True, parts=[f"第{i}段中文译文。" for i in range(1, len(paragraphs) + 1)]
+        )
+
+    try:
+        tr_mod.translate_article = fake_article
+        whole = [b for b in at.button if str(b.label).startswith("译整篇")]
+        assert whole, [b.label for b in at.button]
+        whole[0].click().run()
+    finally:
+        tr_mod.translate_article = real_article
+    assert calls["n"] == 1, f"整篇只该发 1 次请求，实际 {calls['n']}"
+    saved = dict(at.session_state["translations"])
+    hidden = set(at.session_state["translations_hidden"])
+    keys = [k for k in saved if saved[k].startswith("第")]
+    assert len(keys) >= 3, f"整篇译文没有落到各段上：{saved}"
+    assert all(k in hidden for k in keys), "整篇翻完该先收着，不能直接摊在页面上"
+    body = texts(at)
+    assert "第1段中文译文" not in body, "整篇翻完仍然要点开才看得到"
+    assert not [b for b in at.button if str(b.label).startswith("译整篇")], "全篇都在了，入口该消失"
+    strips = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    strips[0].click().run()
+    assert "第1段中文译文" in texts(at), "点开那一段没有显示已有译文"
+    assert not at.exception, at.exception
+    print(f"  [ok] 1 次请求填入 {len(keys)} 段，全折叠；点开某段 0 请求即显示")
+
+    print("4f) 先单段、后整篇：整篇请求不带中文，单段译文不占位且被整篇版本取代")
+    at_one = new_app()
+    at_one.text_area(key="words").set_value("1. abandon 放弃\nnaive\nlasting\ngenuine").run()
+    at_one.button[0].click().run()
+    strips_one = [b for b in at_one.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(strips_one) >= 3, f"细线数异常：{len(strips_one)}"
+
+    real_para = tr_mod.translate_paragraph
+    captured: dict = {"paragraphs": None}
+
+    def fake_para(text, **kw):
+        return tr_mod.Translation(ok=True, text="这段是单段译文。")
+
+    def fake_article(paragraphs, **kw):
+        captured["paragraphs"] = list(paragraphs)
+        return tr_mod.ArticleTranslation(
+            ok=True, parts=[f"第{i}段整篇译文。" for i in range(1, len(paragraphs) + 1)]
+        )
+
+    try:
+        tr_mod.translate_paragraph = fake_para
+        strips_one[1].click().run()  # 只翻第 2 段
+        assert "这段是单段译文" in texts(at_one), "单段翻译没显示出来"
+
+        tr_mod.translate_article = fake_article
+        whole = [b for b in at_one.button if str(b.label).startswith("译整篇")]
+        assert whole, "单段翻过之后，整篇入口不该消失"
+        whole[0].click().run()
+    finally:
+        tr_mod.translate_paragraph = real_para
+        tr_mod.translate_article = real_article
+
+    sent = captured["paragraphs"] or []
+    assert sent, "整篇请求没发出"
+    dirty = [p for p in sent if "单段译文" in p or any("\u4e00" <= ch <= "\u9fff" for ch in p)]
+    assert not dirty, f"发给模型去翻整篇的文本里混进了中文/单段译文：{dirty[:1]}"
+    assert all(p.strip() for p in sent), "整篇请求里出现了空段"
+    body = texts(at_one)
+    assert "这段是单段译文" not in body, "旧的单段译文还留在页面上，和整篇版本打架"
+    assert not [b for b in at_one.button if str(b.label).startswith("译整篇")], "整篇翻完入口该消失"
+    strips_two = [b for b in at_one.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(strips_two) == len(strips_one), f"单段占位把细线弄丢了：{len(strips_one)} → {len(strips_two)}"
+    strips_two[1].click().run()
+    body = texts(at_one)
+    assert "第2段整篇译文" in body, "第 2 段点开没有显示整篇版本"
+    assert "这段是单段译文" not in body, "第 2 段仍显示旧单段译文"
+    assert not at_one.exception, at_one.exception
+    print(f"  [ok] 整篇请求 {len(sent)} 段纯英文；第 2 段由单段→整篇版本，细线数量不变，点开即整篇译文")
+
+    print("4g) 分篇：入口变成「N 篇 · N 次请求」，按篇分组发出，不是合成一次")
+    at_split = new_app()
+    at_split.text_area(key="words").set_value(
+        # ≥24 词才会真拆成两篇（chunks.MIN_PART = 12：20 词会被并成一篇）
+        "abandon, abstract, accumulate, acknowledge, acquire, adapt, adequate, advocate, "
+        "allocate, alter, ambiguous, analyze, anticipate, apparent, appreciate, arbitrary, "
+        "assess, assign, assume, attribute, authority, benefit, bias, capacity, challenge, "
+        "coherent, collapse, commit, compensate, complex"
+    ).run()
+    at_split.button[0].click().run()
+    labels = [str(b.label) for b in at_split.button]
+    assert any("译整篇" in s and "2 篇" in s and "2 次请求" in s for s in labels), labels
+    assert not at_split.exception, at_split.exception
+
+    real_parts = tr_mod.translate_parts
+    got_groups: dict = {"groups": None}
+
+    def fake_parts(groups, **kw):
+        got_groups["groups"] = [list(g) for g in groups]
+        return [
+            tr_mod.ArticleTranslation(
+                ok=True, parts=[f"第{i}段中文译文。" for i in range(1, len(g) + 1)]
+            )
+            for g in groups
+        ]
+
+    try:
+        tr_mod.translate_parts = fake_parts
+        whole_split = [b for b in at_split.button if "译整篇" in str(b.label)]
+        whole_split[0].click().run()
+    finally:
+        tr_mod.translate_parts = real_parts
+
+    groups = got_groups["groups"]
+    assert groups and len(groups) == 2, f"分篇该按篇发 2 组，实际 {groups}"
+    assert all(g and all(p.strip() for p in g) for g in groups), groups
+    assert not any(ch in p for g in groups for p in g for ch in ("中", "文")), "按篇发出去的原文不该夹中文"
+    assert not [b for b in at_split.button if "译整篇" in str(b.label)], "每篇都翻完，入口该消失"
+    strips_split = [b for b in at_split.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    strips_split[0].click().run()
+    assert "第1段中文译文" in texts(at_split), "分篇翻完后点开那段没有显示译文"
+    assert not at_split.exception, at_split.exception
+    print(f"  [ok] 2 篇 → 2 组（{len(groups[0])} + {len(groups[1])} 段）分别请求；细线 {len(strips_split)} 条不变")
 
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
