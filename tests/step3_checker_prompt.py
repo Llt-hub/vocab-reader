@@ -94,7 +94,7 @@ def main() -> int:
     ranged = prompt_builder.build(pack, GenParams(length_min=300, length_max=200))[1]["content"]
     assert "200–300 词" in ranged
     print("  [ok] 显式 length 生效，且上下限颠倒会自动纠正")
-    assert PROMPT_VERSION == "4"
+    assert PROMPT_VERSION == "5"
     print(f"  [ok] PROMPT_VERSION={PROMPT_VERSION}（改 prompt 必升版本，旧缓存不能冒充新结果）")
 
     print("10) 空词表与空缺失词")
@@ -124,9 +124,29 @@ def main() -> int:
     ), "道谢只加在 user 消息里，system 不必重复"
     print("  [ok] 首轮与补轮都带「谢谢」，位置在指令段末尾")
 
+    print("13) 文体给的是写法约束，而不是一个词")
+    seen = {}
+    for g in prompt_builder.GENRE_HINTS:
+        line = [
+            ln for ln in prompt_builder.build(
+                pack, GenParams(genre=g)
+            )[1]["content"].splitlines() if ln.startswith("文体：")
+        ][0]
+        assert line.startswith(f"文体：{g}——"), line
+        assert len(line) > len(f"文体：{g}——") + 20, f"{g} 的约束太短，等于没说"
+        seen[g] = line
+    assert "2–4 个自然段" in seen["叙事"], seen["叙事"]
+    assert "12–22 词" in seen["叙事"], "叙事没给句长约束（示例太长的根因）"
+    assert "Name:" in seen["对话"], "对话没给「一句一行」的格式"
+    assert "不要写成个人故事" in seen["说明"], "说明没挡住叙事化"
+    unknown = prompt_builder.build(pack, GenParams(genre="科普"))[1]["content"]
+    assert prompt_builder.GENRE_FALLBACK in unknown, "没收录的文体要退回通用要求，不能漏掉这一行"
+    print(f"  [ok] {len(seen)} 个文体各有写法约束，未收录的退回通用要求")
+
     print("\n全部通过")
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

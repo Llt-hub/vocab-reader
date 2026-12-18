@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .models import GenParams, VocabPack
 
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 
 # 请求末尾的一句道谢。不承担任何约束功能，也**不能**替代上面那些硬约束：
 # 它只是把「请你写」说成「请你写，谢谢」——对模型客气一点，不指望它因此更听话。
@@ -47,6 +47,36 @@ def _word_list(pack: VocabPack) -> str:
     return "\n".join(f"{i}. {w}" for i, w in enumerate(pack.words, 1))
 
 
+# 文体不能只给一个词（V0.7.13）：只写「文体：对话」，模型很容易写成带引号的叙述；
+# 只写「叙事」也常滑回议论文。每个文体给一句「写成什么样」，并顺手把段落说清——
+# 段落数不只为了好看：界面上的逐段翻译与细线都按段来，一大段就等于只有一个看点。
+GENRE_FALLBACK = "读起来要像一个正常人写的短文：主题明确、分段自然。"
+
+GENRE_HINTS = {
+    "说明": (
+        "讲清一个概念、做法或现象：先给结论，再给依据与例子；"
+        "分成 2–4 个自然段，每段 2–5 句；不要写成个人故事，也不要堆论文式名词。"
+    ),
+    "叙事": (
+        "讲一件具体的事：有明确的人物、地点和起因，经过里有一个小转折，结尾落在一个具体结果上；"
+        "用过去时叙述；分成 2–4 个自然段，每段 2–5 句；句子以 12–22 词为主，"
+        "长句里最多一个从句，别把三件事塞进一句；不要写成议论文。"
+    ),
+    "议论": (
+        "提出一个明确观点并用理由支撑：先亮观点，再给 2–3 条理由或反例，最后回到观点；"
+        "分成 2–4 个自然段，每段 2–5 句；不要用故事代替论证。"
+    ),
+    "评论": (
+        "针对一个具体的作品、产品或事件发表看法：先说对象是什么，再评价好在哪、差在哪；"
+        "语气像一篇报刊短评；分成 2–4 个自然段，每段 2–5 句。"
+    ),
+    "对话": (
+        "写成两个人之间的对话，一句一行，格式为「Name: ...」；对话要真的推进"
+        "（出现分歧、追问、让步或结论），不要用旁白替他们总结。"
+    ),
+}
+
+
 def _length_line(params: GenParams) -> str:
     lo, hi = params.length_min, params.length_max
     if lo and hi:
@@ -57,7 +87,7 @@ def _length_line(params: GenParams) -> str:
 def _requirements(pack: VocabPack, params: GenParams) -> list[str]:
     lines = [
         f"主题：从这些词义能自然共存的方向选，不要为凑词编造场景。",
-        f"文体：{params.genre}。",
+        f"文体：{params.genre}——{GENRE_HINTS.get(params.genre, GENRE_FALLBACK)}",
         _length_line(params),
         "覆盖：尽量让每个目标词至少出现一次；做不到就少用，并以句子自然为先。",
     ]
