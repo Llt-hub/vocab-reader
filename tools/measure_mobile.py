@@ -106,6 +106,7 @@ def main() -> int:
     ap.add_argument("--wait", type=float, default=1.5, help="首屏渲染后再等几秒（等脚本执行完）")
     ap.add_argument("--shot", default="", help="截图保存路径（CSS px 1:1）")
     ap.add_argument("--channel", default="msedge", help="用哪个已安装的浏览器内核")
+    ap.add_argument("--tab", default="", help="先切到哪个标签页再量，例如「历史」")
     args = ap.parse_args()
 
     from playwright.sync_api import sync_playwright
@@ -135,6 +136,22 @@ def main() -> int:
         except Exception as exc:
             print(f"没等到正文渲染完（{type(exc).__name__}），量出来的数可能偏低", file=sys.stderr)
         page.wait_for_timeout(int(args.wait * 1000))
+
+        # 量别的标签页（比如历史页）：点一下再等它渲染完，否则量到的是首屏
+        if args.tab:
+            tab = page.get_by_role("tab", name=args.tab)
+            try:
+                tab.first.click(timeout=15000)
+            except Exception:
+                page.locator(f'[data-baseweb="tab"]:has-text("{args.tab}")').first.click(timeout=15000)
+            try:
+                page.wait_for_function(
+                    "() => document.querySelectorAll('[data-testid=\"stSkeleton\"]').length === 0",
+                    timeout=30000,
+                )
+            except Exception:
+                pass
+            page.wait_for_timeout(int(args.wait * 1000))
 
         result = page.evaluate(MEASURE_JS)
         result["页面标题"] = page.title()

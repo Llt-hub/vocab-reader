@@ -21,7 +21,8 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import chunks, cli, candidates, config, highlight, hosted, importer, paths, pricing
+from src import (chunks, cli, candidates, config, highlight, hosted, importer, paths,
+                 pricing, records)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -393,6 +394,9 @@ def _show_demo() -> None:
 
 
 # ---------- 历史 ----------
+HISTORY_LIMIT = 50
+
+
 def _history_tab() -> None:
     if ON_HOSTED:
         # 托管站点上所有访客共用一个容器，磁盘里混着别人贴的词表；
@@ -403,22 +407,45 @@ def _history_tab() -> None:
         )
         return
     folder = paths.RECORDS_DIR
-    files = sorted(folder.glob("*.md"), reverse=True) if folder.exists() else []
-    if not files:
+    metas = records.scan(folder)
+    if not metas:
         st.info(f"还没有生成记录。生成过的文章会落在 `{folder}`。")
         return
 
-    labels = [f"{f.stem}（{datetime.fromtimestamp(f.stat().st_mtime):%H:%M}）" for f in files]
-    chosen = st.selectbox("挑一篇回看", labels, index=0)
-    target = files[labels.index(chosen)]
-    st.caption(f"{target}")
-    st.markdown(target.read_text(encoding="utf-8"))
-    st.download_button(
-        "下载这一篇",
-        data=target.read_text(encoding="utf-8"),
-        file_name=target.name,
-        mime="text/markdown",
+    # 「凭一个词找回上周那篇」：搜词表优先，词表里没有再看正文
+    query = st.text_input(
+        "找一个词",
+        placeholder="比如 feasible；词表里没有的，也会在正文里找",
+        help="不用打全，前几个字母就够。命中词表的排在前面，只在正文里出现的排在后面。",
     )
+    hits = records.search(metas, query)
+    if query.strip():
+        st.caption(f"一共 {len(metas)} 篇，找到 {len(hits)} 篇含「{query.strip()}」。")
+    if not hits:
+        st.info(f"没有哪篇用过「{query.strip()}」。换个更短的片段试试，比如只打前四个字母。")
+        return
+    if len(hits) > HISTORY_LIMIT:
+        st.caption(f"只列最近 {HISTORY_LIMIT} 篇（命中 {len(hits)} 篇）。")
+        hits = hits[:HISTORY_LIMIT]
+
+    for day, rows in records.group_by_date(hits):
+        st.markdown(f"#### {day} · {len(rows)} 篇")
+        for meta in rows:
+            label = (
+                f"{meta.time[:2]}:{meta.time[2:4]} · {len(meta.words)} 词 · "
+                f"覆盖 {meta.coverage:.0%}"
+            )
+            if meta.missed:
+                label += f" · 缺 {len(meta.missed)}"
+            with st.expander(label):
+                st.markdown(records.body(meta.text))
+                st.download_button(
+                    "下载这一篇",
+                    data=meta.text,
+                    file_name=meta.path.name,
+                    mime="text/markdown",
+                    key=f"dl-{meta.stem}",
+                )
 
 
 # ---------- 页面 ----------

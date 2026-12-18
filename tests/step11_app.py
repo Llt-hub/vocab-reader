@@ -147,11 +147,27 @@ def main() -> int:
     assert "示例文本" not in body4, body4[:500]
     print("  [ok] 提示随配置切换，不是写死的")
 
-    print("8) 两个标签页：生成 / 历史，历史页能列出已落盘的记录")
+    print("8) 两个标签页：生成 / 历史，历史页能按日期列出记录、能凭一个词找回")
     labels = [t.label for t in at4.tabs]
     assert labels == ["生成", "历史"], labels
-    assert at4.selectbox, "历史页没有下拉框（说明没读到记录）"
-    print(f"  [ok] 标签页 {labels}，历史下拉框 {len(at4.selectbox)} 个")
+    search = [t for t in at4.text_input if t.label == "找一个词"]
+    assert search, "历史页没有搜索框"
+    assert at4.expander, "历史页没有按篇折叠（说明没读到记录）"
+    assert any("·" in e.label and "词" in e.label for e in at4.expander), (
+        f"折叠标题不像「时间 · N 词 · 覆盖 x%」：{[e.label for e in at4.expander][:3]}"
+    )
+    # 用真实记录里的一个词搜，必须能找回它所属的那篇（界面上的判据就是这句）
+    from src import records as rec  # noqa: E402
+
+    metas = [m for m in rec.scan(paths.RECORDS_DIR) if m.words]
+    if metas:
+        probe = metas[0].words[0]
+        search[0].set_value(probe).run()
+        caps = [str(c.value) for c in at4.caption]
+        assert any("找到" in c and probe in c for c in caps), caps[:3]
+        print(f"  [ok] 搜「{probe}」能找回记录，折叠 {len(at4.expander)} 篇")
+    else:
+        print("  [ok] 历史页有搜索框与折叠（本机暂无记录，跳过搜索断言）")
 
     print("9) 模型选择器：说清「配置里的默认」是谁，价格随选中的模型变")
     use_secrets(MULTI_SECRETS)
