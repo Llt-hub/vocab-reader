@@ -224,6 +224,55 @@ def main() -> int:
     assert not at.exception, at.exception
     print(f"  [ok] 1 次请求填入 {len(keys)} 段，全折叠；点开某段 0 请求即显示")
 
+    print("4f) 先单段、后整篇：整篇请求不带中文，单段译文不占位且被整篇版本取代")
+    at_one = new_app()
+    at_one.text_area(key="words").set_value("1. abandon 放弃\nnaive\nlasting\ngenuine").run()
+    at_one.button[0].click().run()
+    strips_one = [b for b in at_one.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(strips_one) >= 3, f"细线数异常：{len(strips_one)}"
+
+    real_para = tr_mod.translate_paragraph
+    captured: dict = {"paragraphs": None}
+
+    def fake_para(text, **kw):
+        return tr_mod.Translation(ok=True, text="这段是单段译文。")
+
+    def fake_article(paragraphs, **kw):
+        captured["paragraphs"] = list(paragraphs)
+        return tr_mod.ArticleTranslation(
+            ok=True, parts=[f"第{i}段整篇译文。" for i in range(1, len(paragraphs) + 1)]
+        )
+
+    try:
+        tr_mod.translate_paragraph = fake_para
+        strips_one[1].click().run()  # 只翻第 2 段
+        assert "这段是单段译文" in texts(at_one), "单段翻译没显示出来"
+
+        tr_mod.translate_article = fake_article
+        whole = [b for b in at_one.button if str(b.label).startswith("译整篇")]
+        assert whole, "单段翻过之后，整篇入口不该消失"
+        whole[0].click().run()
+    finally:
+        tr_mod.translate_paragraph = real_para
+        tr_mod.translate_article = real_article
+
+    sent = captured["paragraphs"] or []
+    assert sent, "整篇请求没发出"
+    dirty = [p for p in sent if "单段译文" in p or any("\u4e00" <= ch <= "\u9fff" for ch in p)]
+    assert not dirty, f"发给模型去翻整篇的文本里混进了中文/单段译文：{dirty[:1]}"
+    assert all(p.strip() for p in sent), "整篇请求里出现了空段"
+    body = texts(at_one)
+    assert "这段是单段译文" not in body, "旧的单段译文还留在页面上，和整篇版本打架"
+    assert not [b for b in at_one.button if str(b.label).startswith("译整篇")], "整篇翻完入口该消失"
+    strips_two = [b for b in at_one.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    assert len(strips_two) == len(strips_one), f"单段占位把细线弄丢了：{len(strips_one)} → {len(strips_two)}"
+    strips_two[1].click().run()
+    body = texts(at_one)
+    assert "第2段整篇译文" in body, "第 2 段点开没有显示整篇版本"
+    assert "这段是单段译文" not in body, "第 2 段仍显示旧单段译文"
+    assert not at_one.exception, at_one.exception
+    print(f"  [ok] 整篇请求 {len(sent)} 段纯英文；第 2 段由单段→整篇版本，细线数量不变，点开即整篇译文")
+
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
     at2.button[1].click().run()
