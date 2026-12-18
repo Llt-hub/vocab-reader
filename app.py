@@ -412,6 +412,23 @@ def _history_tab() -> None:
 ON_HOSTED = False
 
 
+# 同一位访客半小时内只记一条 VISIT：刷新、改侧边栏都会重跑脚本，
+# 不去重的话日志里全是同一个人，看着像来了十个。
+LAST_VISIT_SEEN: dict[str, float] = {}
+VISIT_DEDUPE_SECONDS = 1800
+
+
+def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int) -> None:
+    """一个会话只记一次；再叠加半小时去重，防止刷新刷出一串同名记录。"""
+    if st.session_state.get("_visit_logged"):
+        return
+    st.session_state["_visit_logged"] = True
+    if time.time() - LAST_VISIT_SEEN.get(visitor, 0.0) < VISIT_DEDUPE_SECONDS:
+        return
+    LAST_VISIT_SEEN[visitor] = time.time()
+    _log("VISIT", who=visitor[:6], hosted=int(on_hosted), limit=limit, left=max(0, limit - used))
+
+
 def main() -> None:
     st.set_page_config(page_title="vocab-reader", page_icon="📖", layout="centered")
 
@@ -429,9 +446,7 @@ def main() -> None:
     ON_HOSTED = on_hosted
 
     # 一个会话只记一次「来过」，否则每点一下侧边栏都会重跑脚本，日志会刷成噪音
-    if not st.session_state.get("_visit_logged"):
-        st.session_state["_visit_logged"] = True
-        _log("VISIT", who=visitor[:6], hosted=int(on_hosted), limit=limit, left=max(0, limit - hosted.used(visitor)))
+    _note_visit(visitor, on_hosted, limit, hosted.used(visitor))
 
     st.title("vocab-reader")
     st.caption("把自己正在背的单词变成一篇英文短文，看看它们真的用上了几个。")
