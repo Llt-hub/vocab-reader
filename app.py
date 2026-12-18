@@ -290,6 +290,24 @@ def _plain_groups(record) -> list[list[str]]:
     return [_paragraphs(record.article)]
 
 
+def _take_translate(times: int = 1) -> str:
+    """翻译前先扣次数；返回非空字符串 = 这笔没放行，内容直接给用户看。
+
+    `times` 是这一次要发几个请求（分篇整篇翻 = 篇数），因为账单是一次请求一笔。
+    本地跑、或平台没配 `translate_daily_limit` 时永远放行，也不记数——
+    本机那份 key 是用户自己的，不该有「今天几次」这种东西。
+    """
+    if not ON_HOSTED or T_LIMIT <= 0:
+        return ""
+    quota = hosted.consume_translate(_visitor(), T_LIMIT, times=max(1, times))
+    _log("TQ", who=_visitor()[:6], ok=quota.allowed, used=quota.used, asks=times)
+    if quota.allowed:
+        return ""
+    return (f"今天的翻译次数用完了（每位访客每天 {T_LIMIT} 次请求，你已用 {quota.used} 次）。"
+            "翻译和生成用的是同一把项目 key，所以只能给个上限——**生成文章不受影响**。"
+            "明天再来，或者把仓库 clone 下来填自己的 key 跑（README 第一节就是三分钟跑通）。")
+
+
 def _translate_whole_bar(
     groups: list[list[str]], *, provider: str, model: str, key: str, slot=None
 ) -> None:
@@ -349,6 +367,11 @@ def _translate_whole_bar(
     if not clicked:
         return
     st.session_state.pop(WHOLE_NOTE, None)
+    blocked = _take_translate(parts_count)
+    if blocked:
+        # 不 rerun：这一行就是这一次的结论，留在原地比闪一下更像话
+        st.error(blocked)
+        return
     backend, why = _translator(provider, model)
     if backend is None:
         st.session_state[WHOLE_NOTE] = (f"翻译失败：没有可用的模型配置（{why}）", "")
@@ -437,6 +460,11 @@ def _translate_strip(paragraph: str, *, provider: str, model: str, key: str) -> 
         else:
             hidden.add(cache_id)
         st.rerun()
+        return
+
+    blocked = _take_translate(1)
+    if blocked:
+        st.error(blocked)
         return
 
     backend, why = _translator(provider, model)
@@ -872,6 +900,10 @@ def _history_tab() -> None:
 # 供 _history_tab 之类不接参数的渲染函数判断该不该露出本机路径和别人的记录。
 ON_HOSTED = False
 
+# 翻译次数上限（V0.7.18）：0 = 不限。和「每天几篇」分开算，量纲不一样。
+# 宣传期最怕的不是限得太紧，而是忘了限：翻译每次都真扣项目那把 key 的钱。
+T_LIMIT = 0
+
 
 # 同一位访客半小时内只记一条 VISIT：刷新、改侧边栏都会重跑脚本，
 # 不去重的话日志里全是同一个人，看着像来了十个。
@@ -1015,9 +1047,11 @@ def main() -> None:
 
     on_hosted = hosted.is_hosted(raw_secrets)
     limit = hosted.daily_limit(raw_secrets)
+    t_limit = hosted.translate_daily_limit(raw_secrets)
     visitor, visitor_src = _visitor_info()
-    global ON_HOSTED
+    global ON_HOSTED, T_LIMIT
     ON_HOSTED = on_hosted
+    T_LIMIT = t_limit
 
     # 一个会话只记一次「来过」，否则每点一下侧边栏都会重跑脚本，日志会刷成噪音
     _note_visit(visitor, on_hosted, limit, hosted.used(visitor), visitor_src)
@@ -1136,7 +1170,9 @@ def main() -> None:
         # 翻译是另一笔钱，且**每一次点击都是真请求**（示例文章也一样），别让人以为折叠就等于免费
         st.caption(
             "翻译另算，且**点一次就是一次真请求**：3 段短文实测整篇约 0.33 分、单段约 0.11 分"
-            "（示例文章同理，花的是这把 key）。翻译不占每天的篇数额度，但它确实花钱。"
+            "（示例文章同理，花的是这把 key）。翻译不占每天的篇数额度"
+            + (f"；为避免被一个人点光，另外限每位访客每天 {t_limit} 次翻译请求。"
+               if on_hosted and t_limit > 0 else "，但它确实花钱。")
         )
 
         st.divider()

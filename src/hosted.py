@@ -80,6 +80,22 @@ def daily_limit(raw: dict | None, default: int = DEFAULT_LIMIT) -> int:
     return max(0, limit)
 
 
+def translate_daily_limit(raw: dict | None, default: int = 0) -> int:
+    """翻译次数单独一道闸（`translate_daily_limit`），默认 `0` = 不限次。
+
+    为什么不并进 `daily_limit`：生成一篇算「一篇」，翻译一次算「一次请求」，
+    量纲不一样，混在一个数字里，读者会觉得「我只点了两下翻译，怎么篇数没了」。
+    但翻译花的是同一把 key，宣传期流量一来，没有独立上限就是个无底洞——
+    这个开关负责那道闸，不填就维持现在的不限。
+    """
+    value = (raw or {}).get("translate_daily_limit", default)
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0, limit)
+
+
 ENV_PREFIX = "VOCAB_READER_"
 
 
@@ -93,6 +109,7 @@ def env_secrets(environ: dict[str, str] | None = None) -> dict:
     认这几个名字（前缀统一，避免和别的应用撞车）：
     - `VOCAB_READER_HOSTED=1`            开托管模式（限额、共 key 提示）
     - `VOCAB_READER_DAILY_LIMIT=0`       每位访客每天几篇，`0`/不填 = 不限次
+    - `VOCAB_READER_TRANSLATE_DAILY_LIMIT=0`  每位访客每天几次翻译请求，`0`/不填 = 不限次
     - `VOCAB_READER_PROVIDER=qwen`       用哪一家，不填按 qwen
     - `VOCAB_READER_API_KEY=sk-...`      密钥，填了才算配好
     - `VOCAB_READER_BASE_URL=...`        可选，兼容接口的地址
@@ -106,6 +123,9 @@ def env_secrets(environ: dict[str, str] | None = None) -> dict:
     limit = (env.get(f"{ENV_PREFIX}DAILY_LIMIT") or "").strip()
     if limit:
         raw["daily_limit"] = limit
+    tlimit = (env.get(f"{ENV_PREFIX}TRANSLATE_DAILY_LIMIT") or "").strip()
+    if tlimit:
+        raw["translate_daily_limit"] = tlimit
 
     api_key = (env.get(f"{ENV_PREFIX}API_KEY") or "").strip()
     if not api_key:
@@ -263,3 +283,41 @@ def consume(
     data[visitor] = current + 1
     _write_usage(today, data, root)
     return Quota(visitor=visitor, used=data[visitor], limit=limit, day=today, granted=True)
+
+
+TRANSLATE_PREFIX = "t:"
+
+
+def translate_used(visitor: str, *, day: str | None = None, root: Path | None = None) -> int:
+    """今天已经翻了几次（和「生成了几篇」分开记，不互相算数）。"""
+    today = day or date.today().isoformat()
+    return _read_usage(today, root).get(TRANSLATE_PREFIX + visitor, 0)
+
+
+def consume_translate(
+    visitor: str,
+    limit: int = 0,
+    *,
+    times: int = 1,
+    day: str | None = None,
+    root: Path | None = None,
+) -> Quota:
+    """翻译前扣次数；`times` 是这一次要发几个请求（分篇整篇翻 = 篇数）。
+
+    `limit <= 0` 表示不限：照样记数，但永不拦。**一次请求都不许发的情况**
+    （剩 1 次却要发 3 次）整笔拒掉、一次也不扣——否则读者被扣了次数又没拿到译文。
+    """
+    key = TRANSLATE_PREFIX + visitor
+    today = day or date.today().isoformat()
+    data = _read_usage(today, root)
+    current = data.get(key, 0)
+    times = max(1, int(times))
+    if limit <= 0:
+        data[key] = current + times
+        _write_usage(today, data, root)
+        return Quota(visitor=visitor, used=data[key], limit=0, day=today, granted=True)
+    if current + times > limit:
+        return Quota(visitor=visitor, used=current, limit=limit, day=today, granted=False)
+    data[key] = current + times
+    _write_usage(today, data, root)
+    return Quota(visitor=visitor, used=data[key], limit=limit, day=today, granted=True)
