@@ -85,16 +85,18 @@ def _secrets_raw() -> dict:
         return {}
 
 
-def _visitor() -> str:
-    """同一位访客尽量拿同一个标识：优先平台给的转发 IP，退到会话 id。
+def _visitor_info() -> tuple[str, str]:
+    """返回（访客指纹，这个指纹是从哪来的）。第二项只用于日志排查。
 
-    只存指纹——用量文件里不该出现真实地址。
+    "ip"      = 平台给了 X-Forwarded-For，同一个人刷新也算同一个人（理想情况）
+    "session" = 退到会话 id，刷新就换一个身份——限额会变成「按会话」而不是「按人」
+    "anon"    = 两个都拿不到，所有人共用一个标识（最糟的情况，等于没有限额）
     """
     try:
         forwarded = str(st.context.headers.get("X-Forwarded-For", "") or "")
         ip = forwarded.split(",")[0].strip()
         if ip:
-            return hosted.fingerprint(ip)
+            return hosted.fingerprint(ip), "ip"
     except Exception:  # 老版本 Streamlit 没有 st.context
         pass
     try:
@@ -103,10 +105,15 @@ def _visitor() -> str:
         ctx = get_script_run_ctx()
         session_id = getattr(ctx, "session_id", "") if ctx is not None else ""
         if session_id:
-            return hosted.fingerprint(f"session:{session_id}")
+            return hosted.fingerprint(f"session:{session_id}"), "session"
     except Exception:
         pass
-    return hosted.fingerprint("anonymous")
+    return hosted.fingerprint("anonymous"), "anon"
+
+
+def _visitor() -> str:
+    """只要指纹的老接口，留着给别处用。"""
+    return _visitor_info()[0]
 
 
 def _log(tag: str, **fields) -> None:
@@ -425,7 +432,7 @@ def _visit_seen() -> dict[str, float]:
     return {}
 
 
-def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int) -> None:
+def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int, source: str = "-") -> None:
     """一个会话只记一次；再叠加半小时去重，防止刷新刷出一串同名记录。"""
     if st.session_state.get("_visit_logged"):
         return
@@ -434,7 +441,8 @@ def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int) -> None:
     if time.time() - seen.get(visitor, 0.0) < VISIT_DEDUPE_SECONDS:
         return
     seen[visitor] = time.time()
-    _log("VISIT", who=visitor[:6], hosted=int(on_hosted), limit=limit, left=max(0, limit - used))
+    # src 是给排查用的：ip / session / anon。如果不是 ip，说明限额其实按会话算
+    _log("VISIT", who=visitor[:6], src=source, hosted=int(on_hosted), limit=limit, left=max(0, limit - used))
 
 
 def main() -> None:
@@ -449,12 +457,12 @@ def main() -> None:
 
     on_hosted = hosted.is_hosted(raw_secrets)
     limit = hosted.daily_limit(raw_secrets)
-    visitor = _visitor()
+    visitor, visitor_src = _visitor_info()
     global ON_HOSTED
     ON_HOSTED = on_hosted
 
     # 一个会话只记一次「来过」，否则每点一下侧边栏都会重跑脚本，日志会刷成噪音
-    _note_visit(visitor, on_hosted, limit, hosted.used(visitor))
+    _note_visit(visitor, on_hosted, limit, hosted.used(visitor), visitor_src)
 
     st.title("vocab-reader")
     st.caption("把自己正在背的单词变成一篇英文短文，看看它们真的用上了几个。")
