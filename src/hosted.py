@@ -92,7 +92,7 @@ def env_secrets(environ: dict[str, str] | None = None) -> dict:
 
     认这几个名字（前缀统一，避免和别的应用撞车）：
     - `VOCAB_READER_HOSTED=1`            开托管模式（限额、共 key 提示）
-    - `VOCAB_READER_DAILY_LIMIT=4`       每位访客每天几篇，不填按 4
+    - `VOCAB_READER_DAILY_LIMIT=0`       每位访客每天几篇，`0`/不填 = 不限次
     - `VOCAB_READER_PROVIDER=qwen`       用哪一家，不填按 qwen
     - `VOCAB_READER_API_KEY=sk-...`      密钥，填了才算配好
     - `VOCAB_READER_BASE_URL=...`        可选，兼容接口的地址

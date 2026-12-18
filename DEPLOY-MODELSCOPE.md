@@ -47,7 +47,7 @@ src/                整个包
 | `VOCAB_READER_PROVIDER` | `qwen` | 否，默认就是 qwen |
 | `VOCAB_READER_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 否，但要连千问就得填 |
 | `VOCAB_READER_MODEL` | `qwen3.8-flash` | 否，默认取配置里的 |
-| `VOCAB_READER_DAILY_LIMIT` | `4` | 否，默认 4 |
+| `VOCAB_READER_DAILY_LIMIT` | `0`（不限次）或 `4`（限额） | 否，默认 `0` 不限次；这一项优先于代码默认 |
 
 生成出来的等价 TOML（`hosted.adopt_secrets()` 在容器里自动写一份，方便 `config` 老路径直接读）：
 
