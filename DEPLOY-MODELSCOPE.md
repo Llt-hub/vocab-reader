@@ -63,7 +63,8 @@ model = "qwen3.8-flash"
 
 ## 部署完之后
 
-- 地址形如 `https://modelscope.cn/studios/AdrianLee/vocab-reader`；
+- 地址是 `https://modelscope.cn/studios/AdranLee/vocab-reader`（账号是 **AdranLee**，
+  不是 AdrianLee——写错一个字母就是 404）；
 - 免费实例**闲置也会休眠**，只是国内访问不需要翻墙，唤醒比以前快；
 - 容器重建后 `data/usage/*.json` 会重置，也就是「每天 4 篇」的计数会归零——
   两个入口（魔搭 + Streamlit）各存各的用量，所以实际上限是「两边相加」；
