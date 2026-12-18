@@ -229,10 +229,10 @@ def main() -> int:
     assert record.coverage == 1.0 and path.exists()
     print(f"  [ok] cli.run 把回调透到后端，落盘文件仍写最终稿 → {path.name}")
 
-    print("8) 篇幅口径：不设上限、留 150 词地板")
+    print("8) 篇幅口径：不设上限、留 200 词地板")
     user = prompt_builder.build(demo_pack, GenParams())[1]["content"]
-    assert "不设字数上限" in user and "不少于约 150 词" in user
-    assert prompt_builder.PROMPT_VERSION == "6"
+    assert "不设字数上限" in user and "不少于约 200 词" in user
+    assert prompt_builder.PROMPT_VERSION == "7"
     print(f"  [ok] prompt 版本 {prompt_builder.PROMPT_VERSION}，篇幅只保地板不设上限")
 
     print("9) 思考链档位：配了才发，不配不发")
