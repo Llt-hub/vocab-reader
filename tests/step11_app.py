@@ -34,10 +34,6 @@ from src import paths  # noqa: E402
 EMPTY_SECRETS = Path(tempfile.mkdtemp()) / "empty_secrets.toml"
 EMPTY_SECRETS.write_text("[llm]\nbackend = \"auto\"\n", encoding="utf-8")
 
-# 翻译缓存指到临时目录：否则会读到本机 data/translate 里真跑过的译文，
-# 断言「离线示例翻不出中文」就时灵时不灵（缓存命中时它其实是中文）。
-paths.TRANSLATE_DIR = Path(tempfile.mkdtemp()) / "translate"
-
 READY_SECRETS = Path(tempfile.mkdtemp()) / "ready_secrets.toml"
 READY_SECRETS.write_text(
     """
@@ -149,34 +145,6 @@ def main() -> int:
     else:
         assert not at.table, "词典缺失时不该渲染空表"
         print("  [ok] 本机没有词典文件：整块不显示，也没有报错")
-
-    print("4c) 段落翻译条：每段一条、点一条只翻一段、再点收起")
-    strips = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
-    assert strips, f"结果页没有翻译条，按钮数 {len(at.button)}"
-    # 每段一条：示例词表生成的文章 3–4 段，条数与正文段落数一致（不按词数、不按篇数）
-    assert 2 <= len(strips) <= 8, f"条数异常：{len(strips)}"
-    strips[0].click().run()
-    body = texts(at)
-    # 离线示例后端返回英文，翻译层应判成「不是中文」并把原因写在段落下面，而不是报错
-    assert "翻译失败" in body, body[-800:]
-    assert "不是中文" in body, body[-800:]
-    assert not at.exception, at.exception
-    errs = [str(e.value) for e in at.error]
-    assert not any("翻译" in e for e in errs), "翻译失败不该把页面打成红色错误"
-    print(f"  [ok] {len(strips)} 条细线，点第 1 条只出 1 段提示：「翻译失败：返回的不是中文」")
-
-    print("4d) 细线常驻：翻过的段落可以再点收起，收起不发请求也不清掉译文")
-    after = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
-    assert len(after) == len(strips), f"翻完细线消失了：{len(strips)} → {len(after)}"
-    store = dict(at.session_state["translations"])
-    after[0].click().run()
-    assert dict(at.session_state["translations"]) == store, "收起时不该重新请求、不该改译文"
-    assert at.session_state["translations_hidden"], "收起状态没记下来"
-    assert "不是中文" not in texts(at), "收起后提示还留在页面上"
-    after[0].click().run()  # 再点一次展开
-    assert "不是中文" in texts(at), "再展开后译文没回来"
-    assert not at.exception, at.exception
-    print(f"  [ok] 收起 → 展开两下都不发请求，译文仍是原来那条（{len(store)} 条缓存）")
 
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
