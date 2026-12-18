@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import html
 import os
 import re
 import subprocess
@@ -289,7 +290,9 @@ def _plain_groups(record) -> list[list[str]]:
     return [_paragraphs(record.article)]
 
 
-def _translate_whole_bar(groups: list[list[str]], *, provider: str, model: str, key: str) -> None:
+def _translate_whole_bar(
+    groups: list[list[str]], *, provider: str, model: str, key: str, slot=None
+) -> None:
     """正文上方那行「一次请求译完整篇」。
 
     整篇一次翻的意义只在连贯：代词、承接词、术语有全文才定得下来（04 §15.9）。
@@ -311,7 +314,10 @@ def _translate_whole_bar(groups: list[list[str]], *, provider: str, model: str, 
         return  # 已经全篇都在了，这一行就没必要占版面
 
     parts_count = len(groups)
-    clicked = st.button(
+    # 按钮可以放进外部给的列里（和「看释义」同一行），但进度条、警告、说明都留在整宽，
+    # 不能挤进半列——那会把进度条压成半截、把折叠块挤成竖条。
+    target = st if slot is None else slot
+    clicked = target.button(
         f"译整篇（{parts_count} 篇 · {parts_count} 次请求）" if parts_count > 1
         else "译整篇（1 次请求）",
         key=f"whole-{key}",
@@ -448,10 +454,126 @@ def _translate_strip(paragraph: str, *, provider: str, model: str, key: str) -> 
     st.rerun()
 
 
+# ---------- 读的时候：右侧浮出释义（V0.7.14） ----------
+# 释义不该常驻：常驻等于随身字典，读的时候眼睛一路往下瞟，背词的力气就没了。
+# 所以它只浮 N 秒就自己收走（默认 3 秒，侧栏 1–10 秒可调，也能整个关掉）。
+# 3 秒不是拍的：10 个词的「词形 + 音标 + 词性 + 释义」按行扫要 3–4 秒，
+# 1 秒的结果是「闪一下没看清、再点一次」，比常驻更频繁。
+GLOSS_SHOW = "gloss_show"
+GLOSS_SECONDS = "gloss_seconds"
+GLOSS_CLICKS = "gloss_clicks"
+GLOSS_DEFAULT_SECONDS = 3
+
+# 每次点击换一个新容器 key（gloss-panel-<n>）与一个新动画名。
+# 同一个 key 复用同一个 DOM 节点，浏览器不会重播 CSS 动画——实测第二次点下去
+# opacity 仍是 0、visibility 仍是 hidden，也就是「点一次能用，之后再也点不出来」。
+_GLOSS_CSS = """
+<style>
+[class*="st-key-gloss-panel-"] {{
+  position: fixed; top: 88px; right: 12px; z-index: 999;
+  /* 别用 display:flex：容器有 max-height + overflow，flex 子项默认 flex-shrink:1，
+     10 行释义会被压扁成一团叠字（实测每行重叠约 10px）。这里就用普通块流。 */
+  display: block;
+  /* 视口 1500 px 以上，正文右侧才有 240 px 以上的真空；更窄时它会压在正文右缘上，
+     所以背景做成半透明毛玻璃——让人一眼看出「这是临时浮上来的，不是页面内容」。 */
+  width: clamp(230px, 21vw, 300px);
+  max-height: 62vh; overflow: auto;
+  background: rgba(255, 255, 255, .95);
+  backdrop-filter: blur(6px);
+  border: 1px solid #e3e3e3; border-radius: 12px;
+  padding: 10px 14px 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .14);
+  animation: gloss-fade-{n} {secs}s ease-in forwards;
+}}
+@keyframes gloss-fade-{n} {{
+  0%   {{ opacity: 0; transform: translateX(10px); }}
+  8%   {{ opacity: 1; transform: translateX(0); }}
+  82%  {{ opacity: 1; }}
+  100% {{ opacity: 0; visibility: hidden; pointer-events: none; }}
+}}
+[class*="st-key-gloss-panel-"] p {{
+  margin: 0 !important;
+}}
+[class*="st-key-gloss-panel-"] .gloss-head {{
+  font-size: 0.72rem; color: #8a8a8a; margin: 0 0 7px 0;
+}}
+[class*="st-key-gloss-panel-"] .gloss-row {{
+  font-size: 0.82rem; line-height: 1.5; margin: 0 0 6px 0; word-break: break-word;
+}}
+[class*="st-key-gloss-panel-"] .gloss-row b {{ font-weight: 600; }}
+[class*="st-key-gloss-panel-"] .gloss-zh {{ color: #333; margin-left: 0.3em; }}
+[class*="st-key-gloss-panel-"] .gloss-row::after {{ content: ""; display: block; }}
+/* 手机上右侧没有留白：退化成一整条底栏，仍可滚动，仍会自己收走 */
+@media (max-width: 640px) {{
+  [class*="st-key-gloss-panel-"] {{
+    top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-height: 42vh;
+    background: #fff;
+  }}
+}}
+</style>
+"""
+
+
+def _gloss_line(row: dict[str, str]) -> str:
+    """一行释义：**词** /音标/ 词性　中文。词典缺项就不写那一段，别堆一串破折号。"""
+    phon = "" if row["音标"] == lexicon.DASH else f" {html.escape(row['音标'])}"
+    pos = "" if row["词性"] == lexicon.DASH else f" {html.escape(row['词性'])}"
+    meaning = "（词典里没有这个词）" if row["中文释义"] == lexicon.DASH else row["中文释义"]
+    return (
+        '<div class="gloss-row">'
+        f'<b>{html.escape(row["词形"])}</b>{phon}{pos}'
+        f'<span class="gloss-zh">{html.escape(meaning)}</span>'
+        "</div>"
+    )
+
+
+def _gloss_bar(words: list[str], *, key: str, slot=None) -> None:
+    """正文上方那行「看释义」+ 右侧浮层。
+
+    纯本地查表：0 请求、0 花费，不进 prompt、不影响覆盖率。
+    只列本批目标词（不提供任意词查询）——它回答的是「我刚背的这个词，文章里用的
+    就是这个意思吗」，不是「帮我查这个生词」。
+    """
+    if not st.session_state.get(GLOSS_SHOW, True):
+        return
+    lex = _lexicon()
+    if not lex.available:
+        return  # 没词典就不给按钮，省得点了什么都不出
+    secs = int(st.session_state.get(GLOSS_SECONDS, GLOSS_DEFAULT_SECONDS))
+    target = st if slot is None else slot
+    clicked = target.button(
+        f"看释义（{secs} 秒）",
+        key=f"glossbtn-{key}",
+        help=f"右侧浮出本批目标词的中文释义，{secs} 秒后自己收走；本地词典，不发请求、不花钱。"
+             "时长和开关在侧栏。",
+    )
+    if clicked:
+        st.session_state[GLOSS_CLICKS] = st.session_state.get(GLOSS_CLICKS, 0) + 1
+
+    n = st.session_state.get(GLOSS_CLICKS, 0)
+    if not n:
+        return
+    rows = lexicon.display_rows(words, lex)
+    body = "".join(_gloss_line(row) for row in rows)
+    with st.container(key=f"gloss-panel-{n}"):
+        # 一次性给一整块 HTML，不用「一行一个 st.markdown」：
+        # 后者每个元素被 Streamlit 塞进一个 27px 高的容器里，两行释义直接溢出叠字
+        # （实测 p 高 38px、容器 27px，行距重叠 11px）。一块 HTML 由浏览器自己排，稳。
+        st.markdown(
+            _GLOSS_CSS.format(n=n, secs=secs)
+            + f'<div class="gloss-head">{len(rows)} 个目标词 · {secs} 秒后自动收起</div>'
+            + body,
+            unsafe_allow_html=True,
+        )
+
+
 def _show_article(record, *, provider: str = "", model: str = "") -> None:
     """正文逐段渲染，每段下面挂一条翻译细线（默认就在，不藏起来）。"""
     blocks = _article_blocks(record)
-    _translate_whole_bar(_plain_groups(record), provider=provider, model=model, key="main")
+    col_tr, col_gl = st.columns([1, 1], gap="small")
+    _translate_whole_bar(
+        _plain_groups(record), provider=provider, model=model, key="main", slot=col_tr
+    )
+    _gloss_bar(list(record.pack.words), key="main", slot=col_gl)
     for index, (markdown, plain) in enumerate(blocks):
         st.markdown(markdown)
         if plain:
@@ -626,7 +748,11 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
     # 示例也逐段渲染并挂细线：第一次来的人先摸到「能点」，再自己去生成。
     # 翻译走的还是同一套按段请求 + 缓存，只是段落原文里不能带 `**` 高亮标记。
     demo_plains = [para.replace("**", "") for para in _paragraphs(DEMO_ARTICLE)]
-    _translate_whole_bar([demo_plains], provider=provider, model=model, key="demo")
+    col_tr, col_gl = st.columns([1, 1], gap="small")
+    _translate_whole_bar(
+        [demo_plains], provider=provider, model=model, key="demo", slot=col_tr
+    )
+    _gloss_bar([w.strip() for w in DEMO_WORDS.split(",") if w.strip()], key="demo", slot=col_gl)
     for index, para in enumerate(_paragraphs(DEMO_ARTICLE)):
         st.markdown(para)
         _translate_strip(
@@ -1009,6 +1135,28 @@ def main() -> None:
             "翻译另算，且**点一次就是一次真请求**：3 段短文实测整篇约 0.33 分、单段约 0.11 分"
             "（示例文章同理，花的是这把 key）。翻译不占每天的篇数额度，但它确实花钱。"
         )
+
+        st.divider()
+        st.subheader("读的时候")
+        gloss_on = st.toggle(
+            "右侧释义浮层",
+            value=True,
+            key=GLOSS_SHOW,
+            help="正文上方多一个「看释义」按钮：点一下把本批目标词的音标、词性、中文释义"
+            "浮在右侧，几秒后自己收走。关掉就整个不出现（不是藏起来）。",
+        )
+        st.slider(
+            "释义停留（秒）",
+            min_value=1,
+            max_value=10,
+            value=GLOSS_DEFAULT_SECONDS,
+            step=1,
+            key=GLOSS_SECONDS,
+            disabled=not gloss_on,
+            help="默认 3 秒：10 个词按行扫一遍要 3–4 秒。给 1 秒的结果通常不是「看清了」，"
+            "而是「没看清、再点一次」——比常驻点得更勤。",
+        )
+        st.caption("释义是本地词典查表，0 请求、0 花费；停留时长只是别让你一直盯着它。")
 
     tab_write, tab_history = st.tabs(["生成", "历史"])
 
