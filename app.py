@@ -475,8 +475,10 @@ _GLOSS_CSS = """
      10 行释义会被压扁成一团叠字（实测每行重叠约 10px）。这里就用普通块流。 */
   display: block;
   /* 视口 1500 px 以上，正文右侧才有 240 px 以上的真空；更窄时它会压在正文右缘上，
-     所以背景做成半透明毛玻璃——让人一眼看出「这是临时浮上来的，不是页面内容」。 */
-  width: clamp(230px, 21vw, 300px);
+     所以背景做成半透明毛玻璃——让人一眼看出「这是临时浮上来的，不是页面内容」。
+     V0.7.15 起整体收窄三分之一（300 → 200）：压在正文上的宽度从约 130 px 降到约 30 px，
+     代价是中文释义要多折一行。 */
+  width: clamp(153px, 14vw, 200px);
   max-height: 62vh; overflow: auto;
   background: rgba(255, 255, 255, .95);
   backdrop-filter: blur(6px);
@@ -497,10 +499,11 @@ _GLOSS_CSS = """
   font-size: 0.72rem; color: #8a8a8a; margin: 0 0 7px 0;
 }}
 [class*="st-key-gloss-panel-"] .gloss-row {{
-  font-size: 0.82rem; line-height: 1.5; margin: 0 0 6px 0; word-break: break-word;
+  font-size: 0.78rem; line-height: 1.45; margin: 0 0 6px 0; word-break: break-word;
 }}
 [class*="st-key-gloss-panel-"] .gloss-row b {{ font-weight: 600; }}
-[class*="st-key-gloss-panel-"] .gloss-zh {{ color: #333; margin-left: 0.3em; }}
+/* 收窄后「词 + 音标 + 词性」已经占满一行，释义换行显示比挤在同一行更好读 */
+[class*="st-key-gloss-panel-"] .gloss-zh {{ display: block; color: #333; }}
 [class*="st-key-gloss-panel-"] .gloss-row::after {{ content: ""; display: block; }}
 /* 手机上右侧没有留白：退化成一整条底栏，仍可滚动，仍会自己收走 */
 @media (max-width: 640px) {{
