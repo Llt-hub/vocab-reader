@@ -15,7 +15,7 @@ import os
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
@@ -107,6 +107,20 @@ def _visitor() -> str:
     except Exception:
         pass
     return hosted.fingerprint("anonymous")
+
+
+def _log(tag: str, **fields) -> None:
+    """往 stderr 打一行记录，托管站点的「Manage app → Logs」里能直接看到。
+
+    存在理由很朴素：访客打开页面不等于用过，而 Streamlit 的访客统计只有昵称和
+    时间，看不出谁真的跑了一篇。有了这行，「今天有没有人生成过」不用再靠猜。
+
+    约定：一行一条、字段少、时间用北京时间、方位信息只取指纹前 6 位——
+    足够把同一个人的几次访问串起来，又不会留下可反查的 IP。
+    """
+    timestamp = datetime.now(timezone(timedelta(hours=8))).strftime("%m-%d %H:%M:%S")
+    body = " ".join(f"{key}={value}" for key, value in fields.items())
+    print(f"[vocab-reader] {timestamp} {tag} {body}".rstrip(), file=sys.stderr, flush=True)
 
 
 def _providers() -> dict[str, config.Provider]:
@@ -414,6 +428,11 @@ def main() -> None:
     global ON_HOSTED
     ON_HOSTED = on_hosted
 
+    # 一个会话只记一次「来过」，否则每点一下侧边栏都会重跑脚本，日志会刷成噪音
+    if not st.session_state.get("_visit_logged"):
+        st.session_state["_visit_logged"] = True
+        _log("VISIT", who=visitor[:6], hosted=int(on_hosted), limit=limit, left=max(0, limit - hosted.used(visitor)))
+
     st.title("vocab-reader")
     st.caption("把自己正在背的单词变成一篇英文短文，看看它们真的用上了几个。")
 
@@ -562,12 +581,21 @@ def main() -> None:
             else:
                 quota = hosted.consume(visitor, limit) if on_hosted else None
                 if quota is not None and not quota.allowed:
+                    _log("DENY", who=visitor[:6], used=quota.used, limit=limit)
                     st.error(
                         f"今天这 {limit} 篇用完了——公共站点用的是项目侧那把 key，"
                         "所以只能限额。明天再来，或者 clone 下来填自己的 key 跑，"
                         "README 第一节就是三分钟跑通。"
                     )
                 else:
+                    # 生成前先记一笔：崩了也能从日志里看出「有人点了但失败了」
+                    _log(
+                        "GEN",
+                        who=visitor[:6],
+                        words=len(preview),
+                        mode=mode_label,
+                        model=model or "-",
+                    )
                     try:
                         record, path, note, elapsed, dropped = _generate(
                             words_text,
@@ -580,10 +608,19 @@ def main() -> None:
                             chunk_size=chunk_size,
                         )
                     except cli.CliError as exc:
+                        _log("FAIL", who=visitor[:6], kind="CliError", detail=str(exc)[:120])
                         st.error(f"出错了：{exc}")
                     except Exception as exc:  # 网络、配置之外的意外，给一条能复制的信息
+                        _log("FAIL", who=visitor[:6], kind=type(exc).__name__, detail=str(exc)[:120])
                         st.error(f"意外的错误：{exc}")
                     else:
+                        _log(
+                            "OK",
+                            who=visitor[:6],
+                            words=len(preview),
+                            elapsed=f"{elapsed:.1f}s",
+                            model=record.model,
+                        )
                         st.session_state["last"] = (record, path, note, elapsed)
                         if quota_slot is not None:
                             # 这一篇已经扣掉了，侧边栏立刻改成真实剩余
