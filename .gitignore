@@ -43,5 +43,8 @@ Thumbs.db
 # 个人笔记，不进入版本库
 我自己的记录（无需理会）.txt
 
-# 词库原始数据（ECDICT 的 stardict.csv / stardict.7z，体积大，不入库；由 tools/build_lexicon.py 生成 lexicon.json）
+# 词库原始数据（ECDICT 的 stardict.csv / stardict.7z，体积大，不入库；lexicon.json 随仓库发布）
 Dictionary_Database/
+
+# 宣传物料（截图、封面、推文草稿，不入库）
+宣传/
