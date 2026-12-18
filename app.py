@@ -309,7 +309,8 @@ def _translate_whole_bar(groups: list[list[str]], *, provider: str, model: str, 
         f"译整篇（{parts_count} 篇 · {parts_count} 次请求）" if parts_count > 1
         else "译整篇（1 次请求）",
         key=f"whole-{key}",
-        help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到",
+        help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到。"
+             "这是一次真请求，会花钱（3 段短文约 0.33 分）",
     )
     words = sum(len(p.split()) for p in plains)
     tail = ""
@@ -321,7 +322,8 @@ def _translate_whole_bar(groups: list[list[str]], *, provider: str, model: str, 
                 f"全文 {words} 词，按篇并发翻大约要 {est} 秒，别急着刷新。")
     st.caption(
         "整篇翻译让代词、承接词、术语前后一致；下面的每段也能单独点——"
-        "单独翻更省，但「她」「它们」这类指代可能悬空。" + tail
+        "单独翻更省，但「她」「它们」这类指代可能悬空。"
+        "点一下就是一次真请求（按 token 计费，3 段短文约 0.33 分）。" + tail
     )
 
     note = st.session_state.get(WHOLE_NOTE)
@@ -627,6 +629,10 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
     st.caption(
         "这是示例词表在 `qwen3.8-flash` 上的一次真实输出（预置文本，不占用你的额度）。"
         "换成你自己贴的词，覆盖率和耗时都是当场算的；漏了哪几个词会逐条列在这儿，不假装成功。"
+    )
+    st.caption(
+        "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：整篇约 0.33 分、单段约 0.11 分，"
+        "花的是本站的 key，不是你的额度。"
     )
     st.info("上面填你的词表 → 点「生成文章」，就有一篇属于你的短文。")
 
@@ -982,6 +988,11 @@ def main() -> None:
         else:
             st.caption("价格参考：还没选到具体模型。")
         st.caption("仅为参考：实际按 token 用量计费，缓存命中与时段价都会让账单不一样。")
+        # 翻译是另一笔钱，且**每一次点击都是真请求**（示例文章也一样），别让人以为折叠就等于免费
+        st.caption(
+            "翻译另算，且**点一次就是一次真请求**：3 段短文实测整篇约 0.33 分、单段约 0.11 分"
+            "（示例文章同理，花的是这把 key）。翻译不占每天的篇数额度，但它确实花钱。"
+        )
 
     tab_write, tab_history = st.tabs(["生成", "历史"])
 
