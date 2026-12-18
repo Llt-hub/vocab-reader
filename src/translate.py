@@ -17,7 +17,7 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Callable
@@ -36,17 +36,30 @@ from .llm.openai_compat import (
 )
 
 TRANSLATE_PROMPT_VERSION = "1"
+# 整篇一次翻的格式契约改了就得改这个版本号：老缓存是"按段一次"，不能混用
+ARTICLE_PROMPT_VERSION = "1"
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_NETWORK_RETRIES = 1
 BACKOFF_BASE = 0.8
 
 # 只要出现一个汉字就认为"确实译成中文了"；不要求整段全中文——专有名词、缩写、代码片段允许保留原样
 _CJK = re.compile(r"[\u4e00-\u9fff]")
+# 整篇模式要求模型用 [1] [2] … 标段号；这里只认这个格式，认不出就降级，绝不猜
+_NUMBERED = re.compile(r"\[\s*(\d{1,3})\s*\]")
 
 SYSTEM = (
     "你是英译中译者。把用户给的一段英文译成简体中文。"
     "要求：忠实原意、不增删内容、不解释、不加注；人名地名与术语保留通行译法或原文；"
     "只输出译文本身，不要任何前后缀。"
+)
+
+SYSTEM_ARTICLE = (
+    "你是英译中译者。用户会给一篇英文短文，段落之间用空行分开。"
+    "请**逐段**译成简体中文，一段对应一段，不许合并、不许拆分。"
+    "输出格式：每段译文前加方括号段号，例如「[1] 第一段译文」换行「[2] 第二段译文」。"
+    "要求：忠实原意、不增删内容、不解释、不加注；段数必须与原文一致；"
+    "术语与代词按全文语境统一（同一人物、同一概念前后用同一个说法）。"
+    "只输出带段号的译文，不要任何开场白或结尾说明。"
 )
 
 
@@ -56,6 +69,25 @@ class Translation:
 
     ok: bool
     text: str = ""
+    message: str = ""
+    kind: str = ""
+    cached: bool = False
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+
+@dataclass(slots=True)
+class ArticleTranslation:
+    """整篇一次翻的结果。
+
+    `ok` 为真时 `parts` 与原文段落一一对应；为假时 `parts` 为空，`message` 说明原因，
+    `whole` 可能带着模型返回的整段文本（**没对齐**，只能整块展示，绝不硬塞进某一段）。
+    """
+
+    ok: bool
+    parts: list[str] = field(default_factory=list)
+    whole: str = ""
     message: str = ""
     kind: str = ""
     cached: bool = False
@@ -192,3 +224,141 @@ def translate_paragraph(
     # 走到这里一定带着最后一次异常（循环内每条失败路径都会赋值或直接返回）
     message, kind = _describe(last) if last is not None else ("翻译失败：未知原因", "")
     return Translation(ok=False, message=message, kind=kind)
+
+
+def article_cache_key(paragraphs: list[str], *, provider: str, model: str) -> str:
+    """整篇的缓存键带 `article` 标记：和逐段键同处一个文件，但永远不互相命中。"""
+    payload = "\n\x00".join(
+        (
+            ARTICLE_PROMPT_VERSION,
+            "article",
+            provider,
+            model,
+            "\n\n".join(p.strip() for p in paragraphs),
+        )
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _split_numbered(text: str, expected: int) -> list[str] | None:
+    """把「[1] … [2] …」拆回按段的列表。段号不全、有重复、有空段，一律返回 None。"""
+    parts: dict[int, str] = {}
+    pieces = _NUMBERED.split(text)
+    # split 后形如 ['前言废料', '1', '第一段', '2', '第二段', ...]
+    for index in range(1, len(pieces) - 1, 2):
+        try:
+            number = int(pieces[index])
+        except (TypeError, ValueError):
+            return None
+        body = pieces[index + 1].strip()
+        if not body or number in parts:
+            return None
+        parts[number] = body
+    if sorted(parts) != list(range(1, expected + 1)):
+        return None
+    return [parts[i] for i in range(1, expected + 1)]
+
+
+def translate_article(
+    paragraphs: list[str],
+    *,
+    backend: LLMBackend,
+    provider: str = "",
+    model: str = "",
+    timeout: float = DEFAULT_TIMEOUT,
+    network_retries: int = DEFAULT_NETWORK_RETRIES,
+    sleep: Callable[[float], None] = time.sleep,
+    use_cache: bool = True,
+    cache_root: Path | None = None,
+    day: str | None = None,
+) -> ArticleTranslation:
+    """一次请求译完整篇，返回与段落一一对应的译文（04 §15.9）。
+
+    为什么整篇要一次请求：段与段之间的代词、承接词、术语只有看到全文才定得下来；
+    逐段请求虽然便宜，但「她」「它们」会悬空。
+
+    为什么仍然不塞进生成请求：文章会被「补轮」重写，译文会随旧稿作废；而且中文里夹的
+    英文词会让覆盖率虚高。翻译只读已经定稿的正文。
+
+    永不抛异常。模型没按 `[n]` 标段（或段数对不上）时，`ok=False` + `whole` 带原文，
+    由界面整块展示并说明「没按段返回」——**绝不把整段文本硬塞进某一段**。
+    """
+    texts = [(p or "").strip() for p in paragraphs]
+    texts = [p for p in texts if p]
+    if not texts:
+        return ArticleTranslation(ok=False, message="翻译失败：这段文章是空的", kind="E_EMPTY")
+
+    today = day or date.today().isoformat()
+    key = article_cache_key(texts, provider=provider, model=model)
+
+    if use_cache:
+        hit = _read_cache(today, cache_root).get(key)
+        if hit:
+            try:
+                saved = json.loads(hit)
+            except ValueError:
+                saved = None
+            if isinstance(saved, list) and len(saved) == len(texts):
+                return ArticleTranslation(
+                    ok=True, parts=[str(x) for x in saved], cached=True
+                )
+
+    # 只有一段时不必强制段号：模型常常直接给一段译文，硬要 [1] 反而容易失败
+    body_lines = [
+        f"[{i}] {p}" for i, p in enumerate(texts, start=1)
+    ]
+    messages = [
+        {"role": "system", "content": SYSTEM_ARTICLE},
+        {"role": "user", "content": "\n\n".join(body_lines)},
+    ]
+
+    last: LLMError | None = None
+    for attempt in range(max(0, network_retries) + 1):
+        try:
+            result = backend.chat(messages, timeout=timeout)
+        except LLMError as exc:
+            last = exc
+            if not exc.retryable or attempt >= network_retries:
+                break
+            sleep(BACKOFF_BASE * (2**attempt))
+            continue
+        except Exception as exc:
+            return ArticleTranslation(
+                ok=False, message=f"翻译失败：意外的错误（{_clip(str(exc))}）", kind="E_INTERNAL"
+            )
+
+        out = (result.text or "").strip()
+        if not out:
+            return ArticleTranslation(
+                ok=False, message="翻译失败：模型返回了空内容", kind=KIND_EMPTY
+            )
+        if not _CJK.search(out):
+            return ArticleTranslation(
+                ok=False, message="翻译失败：返回的不是中文", kind="E_NOT_CHINESE", whole=out
+            )
+
+        parts = _split_numbered(out, len(texts))
+        if parts is None and len(texts) == 1:
+            parts = [out]  # 单段：整段就是译文
+        if parts is None:
+            got = len(set(_NUMBERED.findall(out)))
+            return ArticleTranslation(
+                ok=False,
+                message=(
+                    f"翻译失败：这次没按段返回（应有 {len(texts)} 段，带段号的只有 {got} 段）"
+                    "——整篇译文放在下面，没有硬塞进某一段"
+                ),
+                kind="E_FORMAT",
+                whole=out,
+            )
+        if not all(_CJK.search(p) for p in parts):
+            return ArticleTranslation(
+                ok=False, message="翻译失败：有几段不是中文", kind="E_NOT_CHINESE", whole=out
+            )
+
+        if use_cache:
+            _write_cache(key, json.dumps(parts, ensure_ascii=False), today, cache_root)
+        return ArticleTranslation(ok=True, parts=parts)
+
+    message, kind = _describe(last) if last is not None else ("翻译失败：未知原因", "")
+    return ArticleTranslation(ok=False, message=message, kind=kind)

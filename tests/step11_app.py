@@ -188,6 +188,42 @@ def main() -> int:
     assert not at.exception, at.exception
     print(f"  [ok] 收起 → 展开两下都不发请求，译文仍是原来那条（{len(store)} 条缓存）")
 
+    print("4e) 整篇一次翻：一次拿全文，逐段仍折叠；单段入口写明连贯性代价")
+    from src import translate as tr_mod  # noqa: E402
+
+    body = texts(at)
+    assert "指代可能悬空" in body, "单段翻译的连贯性提醒没写出来"
+    real_article = tr_mod.translate_article
+    calls = {"n": 0}
+
+    def fake_article(paragraphs, **kw):  # 不联网：直接按段数给一份中文
+        calls["n"] += 1
+        return tr_mod.ArticleTranslation(
+            ok=True, parts=[f"第{i}段中文译文。" for i in range(1, len(paragraphs) + 1)]
+        )
+
+    try:
+        tr_mod.translate_article = fake_article
+        whole = [b for b in at.button if str(b.label).startswith("译整篇")]
+        assert whole, [b.label for b in at.button]
+        whole[0].click().run()
+    finally:
+        tr_mod.translate_article = real_article
+    assert calls["n"] == 1, f"整篇只该发 1 次请求，实际 {calls['n']}"
+    saved = dict(at.session_state["translations"])
+    hidden = set(at.session_state["translations_hidden"])
+    keys = [k for k in saved if saved[k].startswith("第")]
+    assert len(keys) >= 3, f"整篇译文没有落到各段上：{saved}"
+    assert all(k in hidden for k in keys), "整篇翻完该先收着，不能直接摊在页面上"
+    body = texts(at)
+    assert "第1段中文译文" not in body, "整篇翻完仍然要点开才看得到"
+    assert not [b for b in at.button if str(b.label).startswith("译整篇")], "全篇都在了，入口该消失"
+    strips = [b for b in at.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    strips[0].click().run()
+    assert "第1段中文译文" in texts(at), "点开那一段没有显示已有译文"
+    assert not at.exception, at.exception
+    print(f"  [ok] 1 次请求填入 {len(keys)} 段，全折叠；点开某段 0 请求即显示")
+
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
     at2.button[1].click().run()
