@@ -48,6 +48,7 @@ src/                整个包
 | `VOCAB_READER_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 否，但要连千问就得填 |
 | `VOCAB_READER_MODEL` | `qwen3.8-flash` | 否，默认取配置里的 |
 | `VOCAB_READER_DAILY_LIMIT` | `0`（不限次）或 `4`（限额） | 否，默认 `0` 不限次；这一项优先于代码默认 |
+| `VOCAB_READER_TRANSLATE_DAILY_LIMIT` | `0`（不限次）或 `20`（建议值） | 否，默认 `0` 不限次。**翻译是另一笔账**：不占篇数，但每次点击都真扣 key 的钱 |
 
 生成出来的等价 TOML（`hosted.adopt_secrets()` 在容器里自动写一份，方便 `config` 老路径直接读）：
 
@@ -69,6 +70,9 @@ model = "qwen3.8-flash"
 - 容器重建后 `data/usage/*.json` 会重置，也就是「今天用了几篇」的计数会归零——
   两个入口（魔搭 + Streamlit）各存各的用量。**2026-12-18 起默认不限次**（`DEFAULT_LIMIT = 0`），
   这份计数只用于展示与日志；想重新限额，在平台 Secrets / 环境变量里写 `daily_limit = 4` 即可，不用改代码。
+- **翻译单独一道闸**：`translate_daily_limit = 20`（每位访客每天几次翻译请求，一次请求 = 一次；
+  分篇整篇翻一次算 N 次，凑不够就整笔拒、一次也不扣）。不写就是不限——宣传期流量一来，
+  「生成限额 4 篇」拦不住翻译这种一点就来的开销，所以这一项**建议填**。
 - 日志在空间的「日志」标签里，`[vocab-reader]` 开头的行是我们自己的埋点
   （`VISIT` / `GEN` / `OK` / `FAIL` / `DENY`）。
 

@@ -116,6 +116,36 @@ def main() -> int:
         assert hosted.used(me, day="2026-12-20", root=usage_root) == 7
         print("  [ok] 不限次时连开 7 篇都放行，用量仍如实累加")
 
+        # ---- 9. 翻译单独一道闸（V0.7.18）：和篇数互不算数 ----
+        d = "2026-12-21"
+        assert hosted.translate_daily_limit({"translate_daily_limit": 3}) == 3
+        assert hosted.translate_daily_limit({}) == 0, "不填就是不限，别默认拦人"
+        assert hosted.translate_daily_limit({"translate_daily_limit": "壞了"}) == 0
+        assert hosted.translate_used(me, day=d, root=usage_root) == 0
+        q = hosted.consume_translate(me, 5, day=d, root=usage_root)
+        assert q.allowed and q.used == 1, q
+        assert hosted.used(me, day=d, root=usage_root) == 0, "翻译不该吃掉生成篇数"
+        q = hosted.consume(me, 5, day=d, root=usage_root)
+        assert q.allowed and q.used == 1, "生成也不该被翻译次数影响"
+        assert hosted.translate_used(me, day=d, root=usage_root) == 1
+        print("  [ok] 翻译与生成各记一本账，互不消耗")
+
+        # ---- 10. 分篇整篇翻一次要 N 次：凑不够就整笔拒，一次也不扣 ----
+        q = hosted.consume_translate(me, 3, times=3, day=d, root=usage_root)
+        assert not q.allowed and q.used == 1, q            # 1 + 3 > 3，整笔拒
+        assert hosted.translate_used(me, day=d, root=usage_root) == 1, "拒掉的那笔不能扣"
+        q = hosted.consume_translate(me, 3, times=2, day=d, root=usage_root)
+        assert q.allowed and q.used == 3, q                # 1 + 2 = 3，刚好用光
+        q = hosted.consume_translate(me, 3, day=d, root=usage_root)
+        assert not q.allowed and q.used == 3, q
+        print("  [ok] 3 次额度：凑不够的整篇翻整笔拒、不扣数，刚好凑上才放行")
+
+        # ---- 11. 不限次时翻译也只记数 ----
+        for i in range(1, 4):
+            q = hosted.consume_translate(me, 0, day="2026-12-22", root=usage_root)
+            assert q.allowed and q.used == i and not q.limited, q
+        print("  [ok] 没配 translate_daily_limit 时永不拦")
+
     print("\n全部通过")
     return 0
 
