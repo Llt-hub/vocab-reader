@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -22,7 +23,7 @@ import streamlit as st
 from streamlit import runtime
 
 from src import (chunks, cli, candidates, config, highlight, hosted, importer, lexicon, paths,
-                 pricing, records)
+                 pricing, records, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -228,6 +229,104 @@ def _article_markdown(record) -> str:
     return highlight.mark(record.article, record.pack.words, "markdown")
 
 
+def _paragraphs(text: str) -> list[str]:
+    return [p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()]
+
+
+def _article_blocks(record) -> list[tuple[str, str | None]]:
+    """逐段拆开，给「段落下方的翻译条」用。返回 [(markdown, 纯文本或 None)]。
+
+    `None` 表示这一块是小标题（「第 N 篇」），不是正文，不该有翻译条——
+    给它加一条，点开只会看到「第 1 篇」被译成一句废话。
+    高亮必须按「篇内词表」标：分篇时每篇只用到自己的那批词，拿整张词表去标，
+    加粗的词会多出来，和逐篇覆盖率的数字对不上。
+    """
+    blocks: list[tuple[str, str | None]] = []
+    if record.parts:
+        for part in record.parts:
+            head = f"**第 {part['index']} 篇（{len(part['words'])} 词 · 覆盖 {part['coverage']:.0%}）**"
+            blocks.append((head, None))
+            for para in _paragraphs(part["article"]):
+                blocks.append((highlight.mark(para, part["words"], "markdown"), para))
+    else:
+        for para in _paragraphs(record.article):
+            blocks.append((highlight.mark(para, record.pack.words, "markdown"), para))
+    return blocks
+
+
+# 已翻好的段落放在会话里：同一次会话里翻回去看、改设置重跑，都不该再花一次钱
+TRANSLATE_STATE = "translations"
+# 收起过的段落（细线再点一次 = 把中文藏回去）：细线常驻，才能再点开
+TRANSLATE_HIDDEN = "translations_hidden"
+
+
+@st.cache_resource(show_spinner=False)
+def _translator(provider: str, model: str):
+    """翻译和生成共用同一套后端配置，但**不共用同一次请求**（04 §15.1）。"""
+    try:
+        cfg = cli.resolve_config(config.BACKEND_AUTO, provider=provider, model=model)
+        return cli.build_backend(cfg.backend, cfg), ""
+    except cli.CliError as exc:
+        return None, str(exc)
+
+
+def _translate_strip(paragraph: str, *, provider: str, model: str, key: str) -> None:
+    """段落下方那条「不写字」的可点细线：点一下出中文，再点同一段收起来。
+
+    细线一直在：翻过的段再点就是收起/展开，不发请求、不花钱。
+    """
+    store: dict[str, str] = st.session_state.setdefault(TRANSLATE_STATE, {})
+    hidden: set[str] = st.session_state.setdefault(TRANSLATE_HIDDEN, set())
+    cache_id = translate.cache_key(paragraph, provider=provider, model=model)
+    if cache_id in store and cache_id not in hidden:
+        # 译文单独套一层容器，只为了给它留出「属于上一段」的间距与字号
+        with st.container(key=f"trtxt-{key}"):
+            st.caption(store[cache_id])
+
+    # 细线必须锁在一个容器里：`.st-key-*` 是 Streamlit 给容器的类名，
+    # 有了它才能只把这一条压到 12px，而不牵连「生成文章」那个按钮。
+    with st.container(key=f"trbar-{key}"):
+        clicked = st.button(
+            " ",
+            key=f"trbtn-{key}",
+            help="点一下，看这段的中文",
+            type="tertiary",
+        )
+    if not clicked:
+        return
+    if cache_id in store:
+        # 已经有译文了：这一下是收起 / 再展开，纯前端，不问模型
+        if cache_id in hidden:
+            hidden.discard(cache_id)
+        else:
+            hidden.add(cache_id)
+        st.rerun()
+        return
+
+    backend, why = _translator(provider, model)
+    if backend is None:
+        store[cache_id] = f"翻译失败：没有可用的模型配置（{why}）"
+        st.rerun()
+        return
+
+    with st.spinner("翻译中…"):
+        result = translate.translate_paragraph(
+            paragraph, backend=backend, provider=provider, model=model
+        )
+    store[cache_id] = result.text if result.ok else result.message
+    _log("TR", who=_visitor()[:6], ok=result.ok, cached=result.cached, kind=result.kind or "-")
+    st.rerun()
+
+
+def _show_article(record, *, provider: str = "", model: str = "") -> None:
+    """正文逐段渲染，每段下面挂一条翻译细线（默认就在，不藏起来）。"""
+    for index, (markdown, plain) in enumerate(_article_blocks(record)):
+        st.markdown(markdown)
+        if plain:
+            _translate_strip(plain, provider=provider, model=model, key=str(index))
+
+
+
 def _generate(
     words_text: str,
     *,
@@ -293,7 +392,8 @@ def _generate(
     )
     elapsed = time.perf_counter() - started
     caption.empty()
-    placeholder.markdown(_article_markdown(record))
+    # 流式阶段先整段铺；结束后清空，交给 _show_article 逐段渲染（每段下面才有翻译条）
+    placeholder.empty()
     return record, path, note, elapsed, dropped
 
 
@@ -556,6 +656,58 @@ MOBILE_CSS = """
   [data-testid="stTable"] tr > *:nth-child(3) { width: 14% !important; }
   [data-testid="stTable"] tr > *:nth-child(4) { width: 34% !important; }
 }
+
+/* 段落翻译条：一条 10px 的细线，不写字，点一下出中文。
+   只锁在 .st-key-trbar-* 容器里——Streamlit 给 st.container(key=...) 的类名是 st-key-<key>，
+   有了它才能只压这一条，而不牵连「生成文章」那个按钮。 */
+[class*="st-key-trbar-"] {
+  margin: -4px 0 0 0;
+  width: 100% !important;
+}
+/* help= 会额外渲染一个「?」提示图标按钮，一并被上面的宽度规则撑开了，
+   结果每段下面变成两条线。这里把它藏掉：细线本来就不写字，提示交给点击后的结果。 */
+[class*="st-key-trbar-"] [data-testid="stTooltipIcon"] {
+  display: none !important;
+}
+/* 三层都得撑满：容器 → stButton 外壳 → 按钮本身。
+   只给 button 设 width:100% 没用，它的父级是 inline-flex，宽度由内容（这里 font-size:0）决定，
+   实测只有 16px 宽——一条 16px 的短杠，不是一条线，手机上还点不准。 */
+[class*="st-key-trbar-"] > div,
+[class*="st-key-trbar-"] [data-testid="stButton"],
+[class*="st-key-trbar-"] [data-testid="stButton"] > div,
+[class*="st-key-trbar-"] .stTooltipHoverTarget {
+  width: 100% !important;
+  display: block !important;
+}
+[class*="st-key-trbar-"] button {
+  display: block !important;
+  height: 12px !important;
+  min-height: 12px !important;
+  max-height: 12px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-top: 1px dashed rgba(140, 140, 140, 0.5) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  width: 100% !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+[class*="st-key-trbar-"] button:hover {
+  border-top-color: rgba(140, 140, 140, 0.95) !important;
+  background: rgba(140, 140, 140, 0.06) !important;
+}
+[class*="st-key-trbar-"] button:focus {
+  box-shadow: none !important;
+}
+/* 译文：跟在英文段下面，读起来要像"这一段的中文"，别像另一段正文 */
+[class*="st-key-trtxt-"] {
+  margin: -10px 0 2px 0;
+}
+[class*="st-key-trtxt-"] p {
+  font-size: 0.86rem !important;
+  line-height: 1.6 !important;
+}
 </style>
 """
 
@@ -788,13 +940,14 @@ def main() -> None:
                             # 这一篇已经扣掉了，侧边栏立刻改成真实剩余
                             quota_slot.caption(_quota_text())
                         st.divider()
+                        _show_article(record, provider=provider, model=model)
                         _show_result(record, path, note, elapsed, show_path=not on_hosted)
 
         # 点过一次之后，重跑页面（比如改设置）也要能看到上一次的结果
         elif st.session_state.get("last"):
             record, path, note, elapsed = st.session_state["last"]
             st.divider()
-            st.markdown(_article_markdown(record))
+            _show_article(record, provider=provider, model=model)
             _show_result(record, path, note, elapsed, show_path=not on_hosted)
 
         # 还没生成、也还没贴词：先把成品摆出来，别让访客拿二十秒去赌这个项目值不值得试
