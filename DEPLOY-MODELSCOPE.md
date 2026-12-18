@@ -1,5 +1,9 @@
 # 部署到魔搭创空间（国内可达的那个入口）
 
+已经上线：<https://modelscope.cn/studios/AdranLee/vocab-reader>
+
+2026-12-18 上线并实测：示例 6 词一次生成 7.4 秒、覆盖率 5/6（漏 `feasible`，3 轮补写后仍缺，页面如实标出），模型 `qwen3.8-flash`，额度从 5 扣到 4，说明限额与日志都跟着搬过来了。
+
 为什么要多这一个入口：Streamlit Community Cloud 的域名解析到 Google Cloud
 （实测 `35.201.127.49`、响应头 `Via: 1.1 google`、无 AAAA 记录），国内手机流量下
 基本连不上，校园网能通但首屏要等 20 秒左右。创空间在国内直连，且免费、免备案。

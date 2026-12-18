@@ -2,11 +2,16 @@
 
 **输入一批正在背的单词，得到一篇用上它们的英文短文**——漏了哪几个词，逐条列出来，不假装成功。
 
-### 先试再说：[vocab-reader.streamlit.app](https://vocab-reader.streamlit.app)
+### 先试再说
+
+- 国内直连（推荐）：[魔搭创空间 · 单词成文](https://modelscope.cn/studios/AdranLee/vocab-reader)
+- 海外备用：[vocab-reader.streamlit.app](https://vocab-reader.streamlit.app)
 
 打开就有东西看：页面上预先放着一篇**已经生成好的示例短文**（目标词加粗、底部给覆盖率），不用先注册、先贴词、先等模型。看完觉得对味，再把你自己正在背的词粘进去，点生成，得到属于你的那篇。
 
-不用装 Python、不用填 key（站点用的是项目侧那把，每位访客每天 5 篇）。免费实例闲置会休眠，第一次打开可能要等 20–60 秒；打不开就点页面上的「Yes, get this app back up!」。
+不用装 Python、不用填 key（站点用的是项目侧那把，每位访客每天 5 篇）。免费实例闲置会休眠，第一次打开可能要等一会儿：Streamlit 那个点页面上的「Yes, get this app back up!」，魔搭那个等它自己拉起即可。
+
+> 为什么有两个入口：Streamlit 的域名在 Google Cloud 上，国内手机流量基本连不上（实测解析到 `35.201.127.49`、响应头 `Via: 1.1 google`，校园网能通但要等 20 秒左右）。魔搭创空间在国内直连，所以国内传播优先给前一个链接。部署细节见 `DEPLOY-MODELSCOPE.md`。
 
 ## 这是什么
 
