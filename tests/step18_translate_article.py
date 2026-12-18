@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 
 from src import translate  # noqa: E402
 from src.llm.base import ChatResult, LLMError  # noqa: E402
-from src.llm.openai_compat import KIND_EMPTY, KIND_QUOTA  # noqa: E402
+from src.llm.openai_compat import KIND_EMPTY, KIND_QUOTA, KIND_TIMEOUT  # noqa: E402
 
 PARAS = [
     "When researchers design a new study, they must ensure the hypothesis is coherent.",
@@ -170,6 +172,88 @@ def main() -> int:
         )
         print(f"  [ok] 606 词预算 {budget:.0f}s（短文档 30s、上限 {translate.ARTICLE_TIMEOUT_MAX:.0f}s），"
               f"请求确实带的是这个值")
+
+        print("10) 分篇：按篇并发、顺序不乱、单篇失败只影响自己")
+        groups = [
+            ["Part one has two sentences here. It keeps them short."],
+            ["Part two is its own short text.", "And it has a second paragraph."],
+            ["Part three closes the batch."],
+        ]
+
+        class SlowBackend(FakeBackend):
+            """每个请求睡一会儿，并记录「同时有几个 request 在飞」。"""
+
+            def __init__(self, reply, *, delay=0.15, boom=None):
+                super().__init__([reply])
+                self.delay = delay
+                self.lock = threading.Lock()
+                self.active = 0
+                self.peak = 0
+                self.seen: list[str] = []
+                self.boom = boom
+
+            def chat(self, messages, *, timeout=60.0, on_delta=None):
+                with self.lock:
+                    self.active += 1
+                    self.peak = max(self.peak, self.active)
+                try:
+                    self.seen.append(messages[-1]["content"])
+                    time.sleep(self.delay)
+                    if self.boom and self.boom in messages[-1]["content"]:
+                        raise LLMError(KIND_TIMEOUT, "超时了", retryable=False)
+                    return ChatResult(
+                        text=self.script[0], backend=self.name, model="fake-model"
+                    )
+                finally:
+                    with self.lock:
+                        self.active -= 1
+
+        def numbered(n: int) -> str:
+            return "\n\n".join(f"[{i}] 第{i}段译文。" for i in range(1, n + 1))
+
+        slow = SlowBackend(numbered(2))
+        t0 = time.perf_counter()
+        got = translate.translate_parts(
+            groups, backend=slow, **{**kw, "day": "2026-12-25"}
+        )
+        cost = time.perf_counter() - t0
+        assert len(got) == 3 and all(r.ok for r in got), got
+        assert got[1].parts == ["第1段译文。", "第2段译文。"], got[1].parts
+        assert slow.peak >= 2, f"三个请求没并发起来（峰值 {slow.peak}）"
+        assert cost < 0.15 * 3, f"总耗时 {cost:.2f}s 接近串行，说明没并发"
+        assert len(slow.seen) == 3, f"应发 3 个请求（每篇一个），实际 {len(slow.seen)}"
+        for mark in ("Part one", "Part two", "Part three"):
+            hits = [s for s in slow.seen if mark in s]
+            assert len(hits) == 1, f"{mark} 出现在 {len(hits)} 个请求里，应按篇各发一次"
+        print(f"  [ok] 3 篇 3 请求，并发峰值 {slow.peak}，总耗时 {cost:.2f}s（串行需 0.45s）")
+
+        boom = SlowBackend(numbered(1), boom="Part two")
+        partial = translate.translate_parts(
+            groups, backend=boom, **{**kw, "day": "2026-12-26"}
+        )
+        assert [r.ok for r in partial] == [True, False, True], [r.ok for r in partial]
+        assert "没有回应" in partial[1].message, partial[1].message
+        print("  [ok] 第 2 篇超时，第 1、3 篇照常返回（失败按篇隔离）")
+
+        sequential = SlowBackend(numbered(1), delay=0.05)
+        translate.translate_parts(
+            groups, backend=sequential, max_workers=1, **{**kw, "day": "2026-12-27"}
+        )
+        assert sequential.peak == 1, f"max_workers=1 时不该并发（峰值 {sequential.peak}）"
+        print("  [ok] max_workers=1 退化成顺序发（峰值 1）")
+
+        print("11) 模型自作主张加粗：译文里的 ** 要被抹掉（缓存里的也抹）")
+        bold = "[1] **转型**需要**连贯**战略。\n\n[2] 不要**武断**决定。\n\n[3] 让**多元**视角进来。"
+        b11 = be(bold)
+        r11 = translate.translate_article(PARAS, backend=b11, **{**kw, "day": "2026-12-28"})
+        assert r11.ok, r11
+        assert not any("*" in p for p in r11.parts), r11.parts
+        assert "**转型**" not in "".join(r11.parts) and "转型" in r11.parts[0], r11.parts
+        again11 = translate.translate_article(
+            PARAS, backend=be(GOOD), **{**kw, "day": "2026-12-28"}
+        )
+        assert again11.cached and not any("*" in p for p in again11.parts), again11.parts
+        print("  [ok] 三个粗体词都还原成纯文字；缓存读回来也没有星号")
 
     print("\n全部通过：整篇一次翻对齐、降级、缓存、隔离都符合 04 §15.9")
     return 0

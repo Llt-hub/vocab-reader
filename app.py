@@ -272,24 +272,42 @@ def _translator(provider: str, model: str):
         return None, str(exc)
 
 
-def _translate_whole_bar(plains: list[str], *, provider: str, model: str, key: str) -> None:
+def _plain_groups(record) -> list[list[str]]:
+    """正文按「篇」分组，组内按段：分篇 3 篇就是 3 组，单篇就是 1 组。
+
+    翻译要跟着这个结构走（04 §15.10）：分篇的每篇是各自词表的独立短文，
+    把三篇的段落合成一次请求既慢（实测 591 词 74 秒）又「一篇失败全篇空」。
+    """
+    if record.parts:
+        return [_paragraphs(part["article"]) for part in record.parts]
+    return [_paragraphs(record.article)]
+
+
+def _translate_whole_bar(groups: list[list[str]], *, provider: str, model: str, key: str) -> None:
     """正文上方那行「一次请求译完整篇」。
 
     整篇一次翻的意义只在连贯：代词、承接词、术语有全文才定得下来（04 §15.9）。
     它**不**改变生成链路——文章定稿后才翻，补轮重写也不会让译文变成旧稿的。
     翻完仍然折叠：每段还是要你点一下才展开，只是那时是 0 请求。
+
+    分篇（≥2 篇）时按篇各发一次、并发上限 3（04 §15.10）：篇与篇之间没有指代关系，
+    合起来翻只是把等待相加；按篇发还能让某一篇失败时其余篇照常显示。
     """
-    plains = [p for p in plains if p.strip()]
-    if not plains:
+    groups = [[p for p in group if p.strip()] for group in groups]
+    groups = [group for group in groups if group]
+    if not groups:
         return
+    plains = [p for group in groups for p in group]
     store: dict[str, str] = st.session_state.setdefault(TRANSLATE_STATE, {})
     hidden: set[str] = st.session_state.setdefault(TRANSLATE_HIDDEN, set())
     keys = [translate.cache_key(p, provider=provider, model=model) for p in plains]
     if all(k in store for k in keys):
         return  # 已经全篇都在了，这一行就没必要占版面
 
+    parts_count = len(groups)
     clicked = st.button(
-        "译整篇（1 次请求）",
+        f"译整篇（{parts_count} 篇 · {parts_count} 次请求）" if parts_count > 1
+        else "译整篇（1 次请求）",
         key=f"whole-{key}",
         help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到",
     )
@@ -297,7 +315,10 @@ def _translate_whole_bar(plains: list[str], *, provider: str, model: str, key: s
     tail = ""
     if words >= 300:
         # 长文实测 591 词约 74 秒（06 §2.24）：先把预期说出来，别让人以为卡死
-        tail = f"这篇 {words} 词，整篇翻大约要 {round(5 + 0.12 * words)} 秒，别急着刷新。"
+        est = round(5 + 0.12 * words) if parts_count == 1 else round(5 + 0.12 * words / parts_count)
+        tail = (f"这篇 {words} 词，整篇翻大约要 {est} 秒，别急着刷新。"
+                if parts_count == 1 else
+                f"全文 {words} 词，按篇并发翻大约要 {est} 秒，别急着刷新。")
     st.caption(
         "整篇翻译让代词、承接词、术语前后一致；下面的每段也能单独点——"
         "单独翻更省，但「她」「它们」这类指代可能悬空。" + tail
@@ -320,17 +341,53 @@ def _translate_whole_bar(plains: list[str], *, provider: str, model: str, key: s
         st.rerun()
         return
 
-    with st.spinner("整篇翻译中…"):
-        result = translate.translate_article(
-            plains, backend=backend, provider=provider, model=model
-        )
-    _log("TRW", who=_visitor()[:6], ok=result.ok, cached=result.cached, kind=result.kind or "-")
-    if result.ok:
-        for cache_id, part in zip(keys, result.parts):
-            store[cache_id] = part
-            hidden.add(cache_id)  # 先收着：仍然要点开才看得到
-    else:
-        st.session_state[WHOLE_NOTE] = (result.message, result.whole)
+    if parts_count == 1:
+        with st.spinner("整篇翻译中…"):
+            result = translate.translate_article(
+                plains, backend=backend, provider=provider, model=model
+            )
+        _log("TRW", who=_visitor()[:6], ok=result.ok, cached=result.cached,
+             kind=result.kind or "-")
+        if result.ok:
+            for cache_id, part in zip(keys, result.parts):
+                store[cache_id] = part
+                hidden.add(cache_id)  # 先收着：仍然要点开才看得到
+        else:
+            st.session_state[WHOLE_NOTE] = (result.message, result.whole)
+        st.rerun()
+        return
+
+    # 分篇：按篇并发，进度「第 k/N 篇」；每篇失败只影响自己
+    bar = st.progress(0.0, text=f"0/{parts_count} 篇")
+    done = {"n": 0}
+
+    def report(index: int, total: int, result) -> None:
+        done["n"] += 1
+        bar.progress(done["n"] / total, text=f"{done['n']}/{total} 篇")
+
+    results = translate.translate_parts(
+        groups, backend=backend, provider=provider, model=model, on_done=report
+    )
+
+    failures: list[str] = []
+    raws: list[str] = []
+    cursor = 0
+    for index, (group, result) in enumerate(zip(groups, results), start=1):
+        if result.ok and len(result.parts) == len(group):
+            for cache_id, part in zip(keys[cursor:cursor + len(group)], result.parts):
+                store[cache_id] = part
+                hidden.add(cache_id)
+        else:
+            failures.append(f"第 {index} 篇没翻成：{result.message or '未知原因'}")
+            if result.whole:
+                raws.append(f"〔第 {index} 篇〕\n{result.whole}")
+        cursor += len(group)
+        _log("TRW", who=_visitor()[:6], ok=result.ok, cached=result.cached,
+             kind=result.kind or "-", part=index)
+
+    bar.empty()
+    if failures:
+        st.session_state[WHOLE_NOTE] = ("\n\n".join(failures), "\n\n".join(raws))
     st.rerun()
 
 
@@ -386,9 +443,7 @@ def _translate_strip(paragraph: str, *, provider: str, model: str, key: str) -> 
 def _show_article(record, *, provider: str = "", model: str = "") -> None:
     """正文逐段渲染，每段下面挂一条翻译细线（默认就在，不藏起来）。"""
     blocks = _article_blocks(record)
-    _translate_whole_bar(
-        [plain for _, plain in blocks if plain], provider=provider, model=model, key="main"
-    )
+    _translate_whole_bar(_plain_groups(record), provider=provider, model=model, key="main")
     for index, (markdown, plain) in enumerate(blocks):
         st.markdown(markdown)
         if plain:
@@ -554,7 +609,7 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
     # 示例也逐段渲染并挂细线：第一次来的人先摸到「能点」，再自己去生成。
     # 翻译走的还是同一套按段请求 + 缓存，只是段落原文里不能带 `**` 高亮标记。
     demo_plains = [para.replace("**", "") for para in _paragraphs(DEMO_ARTICLE)]
-    _translate_whole_bar(demo_plains, provider=provider, model=model, key="demo")
+    _translate_whole_bar([demo_plains], provider=provider, model=model, key="demo")
     for index, para in enumerate(_paragraphs(DEMO_ARTICLE)):
         st.markdown(para)
         _translate_strip(

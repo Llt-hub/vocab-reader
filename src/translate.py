@@ -17,6 +17,7 @@ import hashlib
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -158,6 +159,16 @@ def _clip(text: str, limit: int = 120) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+# 千问这类模型会自作主张给关键词加粗（实测一篇里十来个目标词的译文被包成 **转型**），
+# 而界面用 st.caption 渲染，多出来的星号会露成「****多元视角」。译文只要纯文字。
+_MD_BOLD = re.compile(r"\*{2,}|_{2,}")
+
+
+def _clean(text: str) -> str:
+    """去掉译文里自带的 Markdown 粗体记号，别让它漏到界面上（06 §2.25）。"""
+    return _MD_BOLD.sub("", text or "").strip()
+
+
 def _describe(exc: LLMError) -> tuple[str, str]:
     """(给人看的一句话, 错误类别)。原因是哪一档取决于传输层能给出什么，猜不出来的就不猜。"""
     cause = _cause(exc.kind)
@@ -195,7 +206,7 @@ def translate_paragraph(
     if use_cache:
         hit = _read_cache(today, cache_root).get(key)
         if hit:
-            return Translation(ok=True, text=hit, cached=True)
+            return Translation(ok=True, text=_clean(hit), cached=True)
 
     messages = [
         {"role": "system", "content": SYSTEM},
@@ -224,6 +235,7 @@ def translate_paragraph(
             return Translation(
                 ok=False, message="翻译失败：返回的不是中文", kind="E_NOT_CHINESE"
             )
+        out = _clean(out)
         if use_cache:
             _write_cache(key, out, today, cache_root)
         return Translation(ok=True, text=out)
@@ -319,7 +331,7 @@ def translate_article(
                 saved = None
             if isinstance(saved, list) and len(saved) == len(texts):
                 return ArticleTranslation(
-                    ok=True, parts=[str(x) for x in saved], cached=True
+                    ok=True, parts=[_clean(str(x)) for x in saved], cached=True
                 )
 
     # 只有一段时不必强制段号：模型常常直接给一段译文，硬要 [1] 反而容易失败
@@ -376,9 +388,72 @@ def translate_article(
                 ok=False, message="翻译失败：有几段不是中文", kind="E_NOT_CHINESE", whole=out
             )
 
+        parts = [_clean(p) for p in parts]
         if use_cache:
             _write_cache(key, json.dumps(parts, ensure_ascii=False), today, cache_root)
         return ArticleTranslation(ok=True, parts=parts)
 
     message, kind = _describe(last) if last is not None else ("翻译失败：未知原因", "")
     return ArticleTranslation(ok=False, message=message, kind=kind)
+
+
+def translate_parts(
+    parts: list[list[str]],
+    *,
+    backend: LLMBackend,
+    provider: str = "",
+    model: str = "",
+    max_workers: int = 3,
+    on_done: Callable[[int, int, ArticleTranslation], None] | None = None,
+    **kwargs,
+) -> list[ArticleTranslation]:
+    """分篇文章：每篇各自一次请求，并发发出（04 §15.10）。
+
+    为什么不再合成一次：分篇的每一篇是各自词表的独立短文，跨篇指代不存在；
+    合起来翻只省了一次 HTTP 往返，代价却是等待等于各篇之和（实测 591 词 74 秒），
+    而且一次格式不对就整篇全空。按篇发既短又能按篇降级。
+
+    并发上限默认 3：再多只是同时打同一个 key，容易撞限流（429 已按可重试处理，
+    但用户要多等一轮退避）。`max_workers=1` 就是顺序发，环境不稳时可以用它。
+
+    顺序与 `parts` 一一对应，谁失败只影响自己：`ok=False` 的那篇由界面给一句原因，
+    它下面的细线仍在，用户还能单段点开。
+    """
+    jobs = [list(p) for p in parts]
+    results: list[ArticleTranslation | None] = [None] * len(jobs)
+    if not jobs:
+        return []
+
+    total = len(jobs)
+    workers = max(1, min(int(max_workers or 1), total))
+
+    def one(index: int) -> None:
+        try:
+            results[index] = translate_article(
+                jobs[index], backend=backend, provider=provider, model=model, **kwargs
+            )
+        except Exception as exc:  # translate_article 自己不会抛，这里是最后一道保险
+            results[index] = ArticleTranslation(
+                ok=False,
+                message=f"翻译失败：意外的错误（{_clip(str(exc))}）",
+                kind="E_INTERNAL",
+            )
+
+    if workers == 1:
+        for index in range(total):
+            one(index)
+            if on_done:
+                on_done(index, total, results[index])
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(one, i): i for i in range(total)}
+            # 谁先回来谁先报进度：界面靠这个显示「第 2/3 篇」
+            for future in as_completed(futures):
+                index = futures[future]
+                future.result()  # one() 自己吞掉了异常，这里只是等它落地
+                if on_done:
+                    on_done(index, total, results[index])
+
+    return [r if r is not None else ArticleTranslation(
+        ok=False, message="翻译失败：这一篇没有返回结果", kind="E_INTERNAL"
+    ) for r in results]

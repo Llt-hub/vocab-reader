@@ -273,6 +273,50 @@ def main() -> int:
     assert not at_one.exception, at_one.exception
     print(f"  [ok] 整篇请求 {len(sent)} 段纯英文；第 2 段由单段→整篇版本，细线数量不变，点开即整篇译文")
 
+    print("4g) 分篇：入口变成「N 篇 · N 次请求」，按篇分组发出，不是合成一次")
+    at_split = new_app()
+    at_split.text_area(key="words").set_value(
+        # ≥24 词才会真拆成两篇（chunks.MIN_PART = 12：20 词会被并成一篇）
+        "abandon, abstract, accumulate, acknowledge, acquire, adapt, adequate, advocate, "
+        "allocate, alter, ambiguous, analyze, anticipate, apparent, appreciate, arbitrary, "
+        "assess, assign, assume, attribute, authority, benefit, bias, capacity, challenge, "
+        "coherent, collapse, commit, compensate, complex"
+    ).run()
+    at_split.button[0].click().run()
+    labels = [str(b.label) for b in at_split.button]
+    assert any("译整篇" in s and "2 篇" in s and "2 次请求" in s for s in labels), labels
+    assert not at_split.exception, at_split.exception
+
+    real_parts = tr_mod.translate_parts
+    got_groups: dict = {"groups": None}
+
+    def fake_parts(groups, **kw):
+        got_groups["groups"] = [list(g) for g in groups]
+        return [
+            tr_mod.ArticleTranslation(
+                ok=True, parts=[f"第{i}段中文译文。" for i in range(1, len(g) + 1)]
+            )
+            for g in groups
+        ]
+
+    try:
+        tr_mod.translate_parts = fake_parts
+        whole_split = [b for b in at_split.button if "译整篇" in str(b.label)]
+        whole_split[0].click().run()
+    finally:
+        tr_mod.translate_parts = real_parts
+
+    groups = got_groups["groups"]
+    assert groups and len(groups) == 2, f"分篇该按篇发 2 组，实际 {groups}"
+    assert all(g and all(p.strip() for p in g) for g in groups), groups
+    assert not any(ch in p for g in groups for p in g for ch in ("中", "文")), "按篇发出去的原文不该夹中文"
+    assert not [b for b in at_split.button if "译整篇" in str(b.label)], "每篇都翻完，入口该消失"
+    strips_split = [b for b in at_split.button if "看这段的中文" in str(getattr(b, "help", ""))]
+    strips_split[0].click().run()
+    assert "第1段中文译文" in texts(at_split), "分篇翻完后点开那段没有显示译文"
+    assert not at_split.exception, at_split.exception
+    print(f"  [ok] 2 篇 → 2 组（{len(groups[0])} + {len(groups[1])} 段）分别请求；细线 {len(strips_split)} 条不变")
+
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
     at2.button[1].click().run()
