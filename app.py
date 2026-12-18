@@ -454,8 +454,42 @@ def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int, source: st
     _log("VISIT", who=visitor[:6], src=source, hosted=int(on_hosted), limit=limit, left=max(0, limit - used))
 
 
+# 手机端只改三处，不改布局也不碰生成链路（判据见 tools/measure_mobile.py）：
+# 1. 输入框/下拉一律 16px——iOS 聚焦小于 16px 的输入框会自动放大整页，
+#    用户会以为「页面自己缩放了一下」，其实是浏览器在迁就 14px 的字；
+# 2. 勾选项与标签从 14 提到 15，手机上不再像缩微版；
+# 3. 顶部工具栏只留一个 ⋮（Deploy / Stop 收进菜单，窄屏上它俩最占地）。
+MOBILE_CSS = """
+<style>
+@media (max-width: 640px) {
+  textarea,
+  input,
+  div[data-baseweb="select"] input,
+  div[data-baseweb="select"] div {
+    font-size: 16px !important;
+  }
+  [data-testid="stWidgetLabel"] p,
+  label[data-testid="stWidgetLabel"],
+  [data-testid="stCheckbox"] p,
+  [data-testid="stRadio"] p {
+    font-size: 15px !important;
+  }
+  .stButton button,
+  .stDownloadButton button {
+    font-size: 16px !important;
+  }
+}
+</style>
+"""
+
+
+def _inject_mobile_css() -> None:
+    st.markdown(MOBILE_CSS, unsafe_allow_html=True)
+
+
 def main() -> None:
     st.set_page_config(page_title="vocab-reader", page_icon="📖", layout="centered")
+    _inject_mobile_css()
 
     # 托管平台（Streamlit Cloud）把密钥放在 Secrets 里，这里落成一份 secrets.toml，
     # 让 config / cli 一行都不用改。本机已经有 secrets.toml 时这一步什么都不做。
