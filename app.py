@@ -414,8 +414,15 @@ ON_HOSTED = False
 
 # 同一位访客半小时内只记一条 VISIT：刷新、改侧边栏都会重跑脚本，
 # 不去重的话日志里全是同一个人，看着像来了十个。
-LAST_VISIT_SEEN: dict[str, float] = {}
+# 注意不能放在模块级变量里——Streamlit 每次交互都重新执行整个脚本，模块变量会被重置，
+# 所以用 cache_resource 挂在进程上。
 VISIT_DEDUPE_SECONDS = 1800
+
+
+@st.cache_resource
+def _visit_seen() -> dict[str, float]:
+    """进程内共享的「谁刚来过」表，进程重启才清空。"""
+    return {}
 
 
 def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int) -> None:
@@ -423,9 +430,10 @@ def _note_visit(visitor: str, on_hosted: bool, limit: int, used: int) -> None:
     if st.session_state.get("_visit_logged"):
         return
     st.session_state["_visit_logged"] = True
-    if time.time() - LAST_VISIT_SEEN.get(visitor, 0.0) < VISIT_DEDUPE_SECONDS:
+    seen = _visit_seen()
+    if time.time() - seen.get(visitor, 0.0) < VISIT_DEDUPE_SECONDS:
         return
-    LAST_VISIT_SEEN[visitor] = time.time()
+    seen[visitor] = time.time()
     _log("VISIT", who=visitor[:6], hosted=int(on_hosted), limit=limit, left=max(0, limit - used))
 
 
