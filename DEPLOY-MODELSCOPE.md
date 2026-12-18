@@ -106,7 +106,19 @@ git switch main                                 # 回到开发分支，别在 sp
 2. **分支名是 `master`**，本地是 `main`，写 `git push modelscope space:master`。
 3. **令牌在地址里**，会落到本地 `.git/config`，不进版本库、不会被推到 GitHub；
    但整个项目目录别打包外发。
-4. **推完点右上「重新部署」**。推送只保证空间的文件列表更新，不代表容器里的进程重启。
+4. **推完要让容器重新拉代码**。推送只保证空间的文件列表更新，不代表容器里的进程重启。
+   两条路都行，接口更省事（2026-12-18 实测）：
+
+   ```powershell
+   # 用地址里那把令牌调 openapi，返回 status: Building 就说明开始重建了
+   $tok = (git remote get-url modelscope) -replace '.*oauth2:([^@]+)@.*', '$1'
+   Invoke-RestMethod -Method Post -Headers @{ Authorization = "Bearer $tok" } `
+     -ContentType 'application/json' -Body '{}' `
+     -Uri 'https://modelscope.cn/openapi/v1/studios/AdranLee/vocab-reader/deploy'
+   # 之后反复 GET 同一地址（不带 /deploy）看 data.status
+   ```
+   实测状态序列 `Building`（0:00）→ `Deploying`（约 0:45）→ `Running`（约 1:00），全程不用开浏览器。
+   网页端按钮在「空间文件」页上也**不在右上「⋯」里**（那个菜单只有「举报」），别在那儿找。
    `README.md` / `.gitignore` 由平台自己维护，我们不动它们。
 
 ## 两处别踩
