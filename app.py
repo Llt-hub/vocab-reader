@@ -21,7 +21,7 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import (chunks, cli, candidates, config, highlight, hosted, importer, paths,
+from src import (chunks, cli, candidates, config, highlight, hosted, importer, lexicon, paths,
                  pricing, records)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
@@ -336,6 +336,9 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
             "这不是模型的问题，先把 `max_tokens` 调大再看覆盖率。"
         )
 
+    # 词义挂在目标词表上：能凭它确认「我背的这词，文章里用的就是这个意思」
+    _show_gloss(record.pack.words)
+
     st.caption(f"来源：{note} ｜ 模型：{record.model} ｜ 模式：{record.mode or '—'}")
     if show_path:
         # 托管站点上这个路径在容器里（/mount/src/...），对访客没有意义，还会吓人一跳
@@ -391,6 +394,30 @@ def _show_demo() -> None:
         "换成你自己贴的词，覆盖率和耗时都是当场算的；漏了哪几个词会逐条列在这儿，不假装成功。"
     )
     st.info("上面填你的词表 → 点「生成文章」，就有一篇属于你的短文。")
+
+
+@st.cache_resource(show_spinner=False)
+def _lexicon() -> lexicon.Lexicon:
+    """词典只解析一次。5.4 MB JSON 每次 rerun 都读约 0.2 秒，Streamlit 每点一下就重跑一遍。"""
+    return lexicon.load()
+
+
+def _show_gloss(words: list[str]) -> None:
+    """本批目标词的音标 / 词性 / 中文释义。
+
+    纯本地查表：不让模型参与、不进 prompt、不影响覆盖率，也不花一分钱。
+    词典缺失或损坏时整块不出现，而不是报错——少一块表比让人看到红字好。
+    """
+    lex = _lexicon()
+    if not lex.available:
+        return
+    rows = lexicon.display_rows(words, lex)
+    with st.expander(f"本批目标词 {len(rows)} 个 · 音标 / 词性 / 释义"):
+        st.caption(
+            f"本地词典（{lex.source}，{len(lex):,} 词）｜不调模型、不花 token ｜"
+            f"{lexicon.DASH} = 词典里没有或该项缺失"
+        )
+        st.table(rows)
 
 
 # ---------- 历史 ----------
@@ -505,6 +532,24 @@ MOBILE_CSS = """
   .stDownloadButton button {
     font-size: 16px !important;
   }
+  /* 词义表：四列要挤进 322px（正文 358 减去折叠区左右内边距）。默认按内容分配宽度，
+     释义会被压成三四个字一行，所以窄屏上钉死比例，并整体降到 14px。 */
+  [data-testid="stTable"] {
+    width: 100% !important;
+  }
+  [data-testid="stTable"] table {
+    font-size: 14px !important;
+    width: 100% !important;
+    table-layout: fixed !important;
+  }
+  [data-testid="stTable"] td,
+  [data-testid="stTable"] th {
+    padding: 4px 6px !important;
+  }
+  [data-testid="stTable"] tr > *:nth-child(1) { width: 24% !important; }
+  [data-testid="stTable"] tr > *:nth-child(2) { width: 28% !important; }
+  [data-testid="stTable"] tr > *:nth-child(3) { width: 14% !important; }
+  [data-testid="stTable"] tr > *:nth-child(4) { width: 34% !important; }
 }
 </style>
 """

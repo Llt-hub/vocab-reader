@@ -48,6 +48,9 @@ class WordEntry:
     word: str
     lemma: str = ""
     pos: str = ""
+    # 音标只在词典里有才填（真实词库里约两成没有），展示层的 `/.../` 由调用方加，
+    # 这里存裸串，免得同一条数据在导出/测试里带上格式。
+    phonetic: str = ""
     definition: str = ""
 
     @property

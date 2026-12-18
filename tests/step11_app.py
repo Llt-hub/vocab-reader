@@ -125,6 +125,27 @@ def main() -> int:
     assert article_like, "页面上没有渲染出正文"
     print(f"  [ok] 正文长度 {len(article_like[0])} 字符，且带目标词加粗")
 
+    print("4b) 词义表：四列、目标词一个不少、音标带斜杠")
+    from src import lexicon as lex_mod  # noqa: E402
+
+    if lex_mod.load(allow_nltk=False).available:
+        blocks = [e for e in at.expander if "本批目标词" in str(e.label)]
+        assert blocks, f"结果页没有词义折叠块：{[e.label for e in at.expander]}"
+        tables = at.table
+        assert tables, "词义表没渲染出来"
+        value = tables[0].value
+        rows = value.to_dict("records") if hasattr(value, "to_dict") else list(value)
+        assert list(rows[0].keys()) == ["词形", "音标", "词性", "中文释义"], list(rows[0].keys())
+        # 上面贴的 4 个词（abandon / naive / lasting / genuine）必须逐个列出，顺序照原词表
+        assert [r["词形"] for r in rows] == ["abandon", "naive", "lasting", "genuine"], [
+            r["词形"] for r in rows
+        ]
+        assert rows[0]["音标"].startswith("/") and rows[0]["音标"].endswith("/"), rows[0]
+        print(f"  [ok] {len(rows)} 行 × 4 列，音标 {rows[0]['音标']}，顺序与词表一致")
+    else:
+        assert not at.table, "词典缺失时不该渲染空表"
+        print("  [ok] 本机没有词典文件：整块不显示，也没有报错")
+
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
     at2.button[1].click().run()

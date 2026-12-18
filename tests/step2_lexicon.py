@@ -14,7 +14,8 @@ from src import lexicon  # noqa: E402
 
 SAMPLE = {
     "analyse": "v. 分析",
-    "abandon": {"pos": "v.", "definition": "放弃；抛弃"},
+    "abandon": {"pos": "v.", "phonetic": "əˈbændən", "definition": "放弃；抛弃"},
+    "coherent": {"pos": "adj.", "phonetic": "  kəuˈhiərənt  ", "definition": "连贯的"},
     "analysis": "n. 分析",
     "run": "v. 跑",
     "child": "n. 孩子",
@@ -76,6 +77,36 @@ def main() -> int:
         print("6) 派生词不被误判为屈折")
         assert lex.lemma("analytical") == "analytical", "派生词不应被还原成 analyse"
         print("  [ok] analytical 保持原形（避免假阳性）")
+
+        print("7) 音标被读进 WordEntry，纯字符串写法不受影响")
+        entry = lex.get("abandon")
+        assert entry is not None and entry.phonetic == "əˈbændən", entry
+        assert entry.pos == "v." and entry.definition == "放弃；抛弃"
+        # 首尾空格要 strip 掉，否则展示层会拼出 `/  xxx  /` 这种破格式
+        assert lex.get("coherent").phonetic == "kəuˈhiərənt", lex.get("coherent")
+        # 没有音标字段的老写法（「词: 释义」）不能因为新增字段而报错
+        assert lex.get("analyse").phonetic == ""
+        print("  [ok] 有音标的读进字段并 strip，字符串写法留空")
+
+        print("8) 四列展示：顺序不变、缺项用 —、连字符不冒充释义")
+        rows = lexicon.display_rows(["abandon", "analyse", "run-on", "zzzz"], lex)
+        assert [r["词形"] for r in rows] == ["abandon", "analyse", "run-on", "zzzz"]
+        assert rows[0]["音标"] == "/əˈbændən/" and rows[0]["词性"] == "v."
+        assert rows[0]["中文释义"] == "放弃；抛弃"
+        assert set(rows[0]) == {"词形", "音标", "词性", "中文释义"}, set(rows[0])
+        assert rows[1]["音标"] == lexicon.DASH and rows[1]["词性"] == lexicon.DASH
+        # run-on 整体不在词库里；不能因为拆出 run 就把「跑」当它的释义
+        assert rows[2]["中文释义"] == lexicon.DASH, rows[2]
+        # 查不到的词也要留一行，否则用户以为漏了词
+        assert rows[3]["中文释义"] == lexicon.DASH and rows[3]["词形"] == "zzzz"
+        print("  [ok] 4 行 4 列，音标带斜杠，缺项与查不到都显示 " + lexicon.DASH)
+
+        print("9) 词典缺失时展示层也不炸")
+        assert lexicon.display_rows(["abandon"], missing) == [
+            {"词形": "abandon", "音标": lexicon.DASH, "词性": lexicon.DASH,
+             "中文释义": lexicon.DASH}
+        ]
+        print("  [ok] 空词典只出占位行（界面会在 available=False 时整块不渲染）")
 
     print("\n全部通过")
     return 0

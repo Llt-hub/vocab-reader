@@ -189,6 +189,7 @@ def _parse_entries(raw: object) -> dict[str, WordEntry]:
                 word=word,
                 lemma=normalize_token(str(value.get("lemma", ""))) or word,
                 pos=str(value.get("pos", "")).strip(),
+                phonetic=str(value.get("phonetic", "")).strip(),
                 definition=str(value.get("definition", value.get("translation", ""))).strip(),
             )
             for alias in value.get("aliases", []) or []:
@@ -210,3 +211,47 @@ def load(path: Path | None = None, *, allow_nltk: bool = True) -> Lexicon:
     except (OSError, json.JSONDecodeError):
         return Lexicon(source=f"unreadable:{target.name}", allow_nltk=allow_nltk)
     return Lexicon(_parse_entries(raw), source=str(target.name), allow_nltk=allow_nltk)
+
+
+# ---------- 展示层：把一批词整理成四列 ----------
+
+DASH = "—"
+
+
+def _entry_for(word: str, lex: Lexicon) -> WordEntry | None:
+    """只接受「确实就是这个拼写或它的原形」的条目。
+
+    `Lexicon.get()` 会做连字符拆分（`well-known` 整体查不到时会拿到 `well`），
+    在展示场景下那等于给用户一个错答案，宁可不显示。
+    """
+    key = normalize_token(word)
+    entry = lex.get(key)
+    if entry is None:
+        return None
+    if normalize_token(entry.word) == key or normalize_token(entry.lemma) == key:
+        return entry
+    return None
+
+
+def display_rows(words: list[str], lex: Lexicon) -> list[dict[str, str]]:
+    """一批词 → 「词形 / 音标 / 词性 / 中文释义」四列，顺序与传入一致。
+
+    纯本地查表：不调模型、不改 prompt、不影响生成链路、不花 token。
+    查不到的行照样保留并显示 `—`——「词典里没有这个词」本身就是用户要知道的信息，
+    悄悄丢掉会让人以为漏了行。
+    """
+    rows: list[dict[str, str]] = []
+    for word in words:
+        entry = _entry_for(word, lex)
+        if entry is None:
+            rows.append({"词形": word, "音标": DASH, "词性": DASH, "中文释义": DASH})
+            continue
+        rows.append(
+            {
+                "词形": word,
+                "音标": f"/{entry.phonetic}/" if entry.phonetic else DASH,
+                "词性": entry.pos or DASH,
+                "中文释义": entry.definition or DASH,
+            }
+        )
+    return rows
