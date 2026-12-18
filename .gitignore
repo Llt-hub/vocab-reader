@@ -18,6 +18,9 @@ __pycache__/
 # 注意：只写 data/*.json 盖不住子目录，data/lexicon/lexicon.json 会漏出去
 data/*
 !data/*.example.json
+# 词库：lexicon.json 随仓库发布（原始 5.4 MB、压缩后 1.5 MB，MIT，声明见 THIRD-PARTY-NOTICE.md）
+!data/lexicon/
+!data/lexicon/lexicon.json
 
 # Streamlit：保留项目配置与配置模板，忽略其余运行产物与本地密钥
 .streamlit/*
@@ -39,3 +42,6 @@ Thumbs.db
 
 # 个人笔记，不进入版本库
 我自己的记录（无需理会）.txt
+
+# 词库原始数据（ECDICT 的 stardict.csv / stardict.7z，体积大，不入库；由 tools/build_lexicon.py 生成 lexicon.json）
+Dictionary_Database/

@@ -398,8 +398,13 @@ def _show_demo() -> None:
 
 @st.cache_resource(show_spinner=False)
 def _lexicon() -> lexicon.Lexicon:
-    """词典只解析一次。5.4 MB JSON 每次 rerun 都读约 0.2 秒，Streamlit 每点一下就重跑一遍。"""
-    return lexicon.load()
+    """词典只建一次，之后每次 rerun 直接复用。
+
+    58,185 条建索引本机实测 0.18 秒，Streamlit 每点一下就重跑整个脚本，
+    不缓存等于每次交互都白等一遍。展示只需查表，传 allow_nltk=False——
+    默认路径会去找 nltk 的 wordnet 数据（多 0.46 秒），这里用不上。
+    """
+    return lexicon.load(allow_nltk=False)
 
 
 def _show_gloss(words: list[str]) -> None:
