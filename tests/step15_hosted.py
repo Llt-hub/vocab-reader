@@ -106,6 +106,16 @@ def main() -> int:
         assert q.allowed and q.used == 1, q
         print("  [ok] 用量文件损坏时从 0 数起，不抛异常")
 
+        # ---- 8. 不限次（limit = 0）：照记数，但永不拦 ----
+        assert hosted.daily_limit({"daily_limit": 0}) == 0
+        assert hosted.daily_limit({"daily_limit": "0"}) == 0
+        assert hosted.daily_limit({"daily_limit": -3}) == 0, "负数按不限处理，不该回落到默认"
+        for i in range(1, 8):
+            q = hosted.consume(me, 0, day="2026-12-20", root=usage_root)
+            assert q.allowed and q.used == i and not q.limited, q
+        assert hosted.used(me, day="2026-12-20", root=usage_root) == 7
+        print("  [ok] 不限次时连开 7 篇都放行，用量仍如实累加")
+
     print("\n全部通过")
     return 0
 

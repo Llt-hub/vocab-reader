@@ -66,9 +66,9 @@ model = "qwen3.8-flash"
 - 地址是 `https://modelscope.cn/studios/AdranLee/vocab-reader`（账号是 **AdranLee**，
   不是 AdrianLee——写错一个字母就是 404）；
 - 免费实例**闲置也会休眠**，只是国内访问不需要翻墙，唤醒比以前快；
-- 容器重建后 `data/usage/*.json` 会重置，也就是「每天 4 篇」的计数会归零——
-  两个入口（魔搭 + Streamlit）各存各的用量，所以实际上限是「两边相加」；
-  要真按天跨平台算，得把用量写到外部存储，这一版没做。
+- 容器重建后 `data/usage/*.json` 会重置，也就是「今天用了几篇」的计数会归零——
+  两个入口（魔搭 + Streamlit）各存各的用量。**2026-12-18 起默认不限次**（`DEFAULT_LIMIT = 0`），
+  这份计数只用于展示与日志；想重新限额，在平台 Secrets / 环境变量里写 `daily_limit = 4` 即可，不用改代码。
 - 日志在空间的「日志」标签里，`[vocab-reader]` 开头的行是我们自己的埋点
   （`VISIT` / `GEN` / `OK` / `FAIL` / `DENY`）。
 

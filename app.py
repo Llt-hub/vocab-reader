@@ -669,6 +669,9 @@ def main() -> None:
             quota_slot = st.empty()
 
             def _quota_text() -> str:
+                if limit <= 0:
+                    # 开发期默认不限次：仍然记数，让人能看到「今天用了多少」
+                    return f"本站共用一把 API key：当前不限次（今天你已用 {hosted.used(visitor)} 篇）。"
                 left = max(0, limit - hosted.used(visitor))
                 return f"本站共用一把 API key：每位访客每天 {limit} 篇，今天还剩 {left} 篇。"
 

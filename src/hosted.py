@@ -2,7 +2,7 @@
 
 为什么放在这里而不是散进 app.py：
 - 本机跑（双击 `启动.bat`）时这两件事都应该安静地不生效——本地那份 `secrets.toml` 是用户自己填的，
-  被云端模板顶掉是灾难；本地也不该有「每天 4 篇」这种限制。
+  被云端模板顶掉是灾难；本地也不该有「每天几篇」这种限制。
 - 判断依据只有一个：平台 Secrets 里写了 `hosted = true`（或环境变量 `VOCAB_READER_HOSTED=1`）。
 
 密钥不落日志、不落仓库：`secrets.toml` 已在 `.gitignore` 里；`data/` 同样被忽略，用量记录只留本机。
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import paths
 
-DEFAULT_LIMIT = 4
+DEFAULT_LIMIT = 0  # 0 = 不限次（开发期默认放开；想限额在平台 Secrets 里写 daily_limit = 4）
 USAGE_DIR = paths.DATA_DIR / "usage"
 
 
@@ -38,11 +38,18 @@ class Quota:
     granted: bool = True
 
     @property
+    def limited(self) -> bool:
+        """有没有设上限。`limit <= 0` 就是不限次。"""
+        return self.limit > 0
+
+    @property
     def allowed(self) -> bool:
         return self.granted
 
     @property
     def remaining(self) -> int:
+        if not self.limited:
+            return 0  # 不限次时没有「还剩」这回事，界面别拿它算数字
         return max(0, self.limit - self.used)
 
 
@@ -60,13 +67,17 @@ def is_hosted(raw: dict | None) -> bool:
 
 
 def daily_limit(raw: dict | None, default: int = DEFAULT_LIMIT) -> int:
-    """平台 Secrets 里可以用 `daily_limit = 8` 调。写坏了按默认值走，不让人打不开页面。"""
+    """平台 Secrets 里可以用 `daily_limit = 8` 调；写 `0` 表示不限次。
+
+    写坏了（不是数字、负数）按「不限」处理：宁可多放行一次，
+    也不要因为一个手误让人打不开页面。
+    """
     value = (raw or {}).get("daily_limit", default)
     try:
         limit = int(value)
     except (TypeError, ValueError):
         return default
-    return limit if limit > 0 else default
+    return max(0, limit)
 
 
 ENV_PREFIX = "VOCAB_READER_"
@@ -236,10 +247,17 @@ def consume(
     day: str | None = None,
     root: Path | None = None,
 ) -> Quota:
-    """记一次并返回当前状态。超额时不累加，保证配额只会停在 limit。"""
+    """记一次并返回当前状态。超额时不累加，保证配额只会停在 limit。
+
+    `limit <= 0` 表示不限次：照样记数（日志和用量文件还要看），但永不拦。
+    """
     today = day or date.today().isoformat()
     data = _read_usage(today, root)
     current = data.get(visitor, 0)
+    if limit <= 0:
+        data[visitor] = current + 1
+        _write_usage(today, data, root)
+        return Quota(visitor=visitor, used=data[visitor], limit=0, day=today, granted=True)
     if current >= limit:
         return Quota(visitor=visitor, used=current, limit=limit, day=today, granted=False)
     data[visitor] = current + 1
