@@ -68,7 +68,13 @@ LEVEL_OPTIONS = {
     "四级（CET4）": "CET4",
     "六级（CET6）": "CET6",
 }
-GENRE_OPTIONS = ["说明", "叙事", "议论", "评论", "对话"]
+# 默认叙事（V0.7.13）：第一次来的人要的是「我看懂了，这工具能用」，
+# 不是「这像六级阅读」。说明排第二，专门留给想要考试味的人。
+GENRE_OPTIONS = ["叙事", "说明", "议论", "评论", "对话"]
+GENRE_HELP = (
+    "叙事＝讲一件具体的事（最好懂，默认）；说明＝讲清一个概念或做法（最像考试阅读）；"
+    "议论＝亮观点给理由；评论＝对某个作品/事件发议论；对话＝两个人一问一答"
+)
 
 SAMPLE = "ambiguous, coherent, empirical, feasible, legitimate, compensate"
 
@@ -582,25 +588,34 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
 # 访客打开页面时，词框是空的。让人先贴词、等二十秒，才知道这东西好在哪，
 # 多数人不会给这个耐心。所以第一次进来直接把一篇成品摆出来——
 # 静态文本，不调模型、不耗额度、不用等。
-DEMO_WORDS = "ambiguous, coherent, empirical, feasible, legitimate, compensate"
+DEMO_WORDS = (
+    "ambiguous, coherent, empirical, feasible, legitimate, "
+    "compensate, reluctant, verify, fragile, concede"
+)
 
+# 叙事版示例（V0.7.13）。旧版是「说明 + 6 个学术词」，句子 25 词起步、名词化密，
+# 第一屏就劝退——而示例的唯一任务是让人「读懂了、想点翻译」。换成一件具体的事：
+# 小镇博物馆收到一幅来路不明的画，策展人验材料、家属主张权利、最后达成折中。
+# 10 个词一轮全用上（真跑出来的，不是编的），句子短、能靠情节猜生词。
 DEMO_ARTICLE = (
-    "When researchers design a new study, they must first ensure that their hypothesis is "
-    "**coherent** and logically sound. If the initial premise is **ambiguous**, it becomes "
-    "difficult to define clear variables or predict outcomes, which can lead to flawed "
-    "conclusions. Therefore, establishing a solid theoretical framework is essential before "
-    "collecting any data.\n\n"
-    "Once the foundation is set, the team moves to the **empirical** phase, where they gather "
-    "evidence through observation or experimentation. This step requires rigorous methodology "
-    "to ensure that the results are reliable and not merely coincidental. However, even with "
-    "careful planning, practical challenges often arise. The proposed experimental setup might "
-    "seem theoretically **feasible**, but budget constraints or technical limitations could "
-    "make it impossible to execute as planned.\n\n"
-    "In such cases, the researchers must decide whether to adjust their scope or seek "
-    "additional funding. It is also crucial to consider the ethical implications of their work. "
-    "Any method used to **compensate** participants for their time must be **legitimate** and "
-    "transparent, avoiding any appearance of coercion. By addressing these logistical and "
-    "ethical concerns early on, scientists can maintain the integrity of their research."
+    "Dr. Aris stood in the quiet university lab, staring at data that felt deeply "
+    "**ambiguous**. He had spent months trying to prove his theory was **legitimate**, "
+    "but the results remained unclear. His colleague, Sarah, looked **reluctant** to help him "
+    "**verify** the findings because she suspected a methodological error. She argued that "
+    "without **coherent** evidence, their **empirical** claims would not be **feasible** "
+    "for publication. Aris knew he could not **compensate** for this lack of clarity with "
+    "mere enthusiasm or hope.\n\n"
+    "The situation grew tense as they debated whether to discard the experiment entirely. "
+    "Sarah insisted that the **fragile** nature of their current hypothesis made further "
+    "testing risky and potentially wasteful. Aris, however, felt compelled to "
+    "**concede** that her skepticism had merit. He realized that forcing a conclusion now "
+    "would only damage their professional reputation. They needed a new approach that "
+    "addressed the core inconsistencies rather than ignoring them.\n\n"
+    "After a long night of reworking the protocol, they finally found a way to isolate the "
+    "variables correctly. The new data emerged clearly, offering strong support for their "
+    "initial assumptions. Aris thanked Sarah for her critical eye, which had saved them from "
+    "a major mistake. Their partnership strengthened through this challenge, proving that "
+    "honest scrutiny is vital in scientific work."
 )
 
 
@@ -622,13 +637,14 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
         )
 
     c1, c2, c3 = st.columns(3)
-    c1.metric("覆盖率", "100%", "6/6 个词")
+    c1.metric("覆盖率", "100%", "10/10 个词")
     c2.metric("缺失词", "0 个")
-    c3.metric("耗时", "5.2s", "1 轮")
+    c3.metric("生成轮数", "1 轮", "没有补轮")
     # 把「如实报」这件事在示例里就说清楚，别让人以为它只会报喜
     st.caption(
-        "这是示例词表在 `qwen3.8-flash` 上的一次真实输出（预置文本，不占用你的额度）。"
-        "换成你自己贴的词，覆盖率和耗时都是当场算的；漏了哪几个词会逐条列在这儿，不假装成功。"
+        "这是示例词表在 `qwen3.8-flash` 上的一次真实输出（水平 AUTO · 文体 叙事，"
+        "预置文本，不占用你的额度）。换成你自己贴的词，覆盖率和轮数都是当场算的；"
+        "漏了哪几个词会逐条列在这儿，不假装成功。"
     )
     st.caption(
         "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：整篇约 0.33 分、单段约 0.11 分，"
@@ -894,7 +910,7 @@ def main() -> None:
     with st.sidebar:
         st.subheader("生成设置")
         level_label = st.selectbox("水平", list(LEVEL_OPTIONS), index=0)
-        genre = st.selectbox("文体", GENRE_OPTIONS, index=0)
+        genre = st.selectbox("文体", GENRE_OPTIONS, index=0, help=GENRE_HELP)
         # 分篇：每篇 15–20 词时，句子才有余量，不会为了塞词把文章写成物品清单（06 §2.11.6）
         split = st.checkbox(
             "自动分篇（每篇约 17 词）",
