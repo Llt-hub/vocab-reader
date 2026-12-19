@@ -1,0 +1,18 @@
+﻿词,规则,理由,替代形式,替代形式在本级
+africa,proper_noun,洲名，阅读里只作背景信息,,—
+atlantic,proper_noun,大洋名，作「大西洋」专名使用,,—
+france,proper_noun,国名,,—
+germany,proper_noun,国名,,—
+india,proper_noun,国名,,—
+mediterranean,proper_noun,海域名，作「地中海」专名使用,,—
+oceania,proper_noun,"洲名，且 COCA 排名 42,429，最冷门的一档",,—
+reservior,variant,拼写错误,reservoir,否
+uptodate,variant,错误合写,up-to-date,是
+reflexion,variant,旧式变体,reflection,是
+systematical,variant,少见变体,systematic,是
+france,proper_noun,国名,,—
+germany,proper_noun,国名,,—
+india,proper_noun,国名,,—
+mediterranean,proper_noun,海域名，作「地中海」专名使用,,—
+oceania,proper_noun,"洲名，且 COCA 排名 42,429，最冷门的一档",,—
+reflexion,variant,旧式变体,reflection,是

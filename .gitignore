@@ -21,6 +21,12 @@ data/*
 # 词库：lexicon.json 随仓库发布（原始 5.4 MB、压缩后 1.5 MB，MIT，声明见 THIRD-PARTY-NOTICE.md）
 !data/lexicon/
 !data/lexicon/lexicon.json
+# 背单词：词书与剔除清单是生成物、可重建，随仓库发布；学习事件是运行期数据，不入库
+!data/study/
+!data/study/cet4.json
+!data/study/cet6.json
+!data/study/wordbook-excluded.csv
+data/study/events.jsonl
 
 # Streamlit：保留项目配置与配置模板，忽略其余运行产物与本地密钥
 .streamlit/*

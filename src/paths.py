@@ -14,6 +14,10 @@ RECORDS_DIR = DATA_DIR / "records"
 TRANSLATE_DIR = DATA_DIR / "translate"
 REVIEWS_FILE = DATA_DIR / "reviews.jsonl"
 
+# 背单词：词书（生成物，入库）与学习事件流水（运行期数据，不入库）
+STUDY_DIR = DATA_DIR / "study"
+STUDY_EVENTS_FILE = STUDY_DIR / "events.jsonl"
+
 EXAMPLES_DIR = ROOT / "examples"
 LOG_DIR = ROOT / "log"
 
@@ -25,5 +29,5 @@ MODELS_FILE = ROOT / "models.toml"
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, LEXICON_DIR, VOCAB_DIR, RECORDS_DIR, TRANSLATE_DIR, EXAMPLES_DIR, LOG_DIR):
+    for d in (DATA_DIR, LEXICON_DIR, VOCAB_DIR, RECORDS_DIR, TRANSLATE_DIR, STUDY_DIR, EXAMPLES_DIR, LOG_DIR):
         d.mkdir(parents=True, exist_ok=True)

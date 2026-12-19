@@ -25,7 +25,7 @@ import streamlit as st
 from streamlit import runtime
 
 from src import (chunks, cli, candidates, config, difficulty, highlight, hosted, importer, lexicon,
-                 ocr, paths, pricing, records, translate)
+                 ocr, paths, pricing, records, study, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -992,6 +992,298 @@ def _history_tab() -> None:
                 )
 
 
+# ---------- 背单词（V0.7.40 第二步） ----------
+
+STUDY_BATCH = "study_batch"
+STUDY_BOOK = "study_book"
+STUDY_SIZE = "study_size"
+STUDY_REVEAL = "study_reveal"
+STUDY_AUTO = "study_auto"
+STUDY_AUTO_N = "study_auto_n"
+STUDY_SIZE_RANGE = (6, 30)
+STUDY_SIZE_DEFAULT = 12
+STUDY_AUTO_RANGE = (8, 30)
+STUDY_AUTO_DEFAULT = 17
+
+
+def _study_books() -> dict[str, study.Wordbook]:
+    """能选的词书。词书文件缺失就少一项，不报错——clone 下来没跑构建也能用「我贴的词」。"""
+    out: dict[str, study.Wordbook] = {}
+    for key in ("cet4", "cet6"):
+        book = study.load_wordbook(key)
+        if book is not None:
+            out[f"{book.label}（{book.count:,} 词）"] = book
+    return out
+
+
+def _study_start(pool: list[str], n: int) -> None:
+    """开一批：待学的优先（没学过 + 上次不认识），已认识的垫底。"""
+    words = study.pick_batch(pool, n, summary=study.EventLog().summarize())
+    st.session_state[STUDY_BATCH] = {"id": study.new_batch_id(), "words": words, "index": 0}
+    st.session_state[STUDY_REVEAL] = False
+
+
+def _study_reset() -> None:
+    st.session_state.pop(STUDY_BATCH, None)
+    st.session_state[STUDY_REVEAL] = False
+
+
+def _study_reveal() -> None:
+    st.session_state[STUDY_REVEAL] = True
+
+
+def _study_mark(result: str) -> None:
+    """记一次「认识 / 不认识」，翻到下一张。回调先于重跑执行，所以翻转是即时的。"""
+    batch = st.session_state.get(STUDY_BATCH)
+    if not batch or batch["index"] >= len(batch["words"]):
+        return
+    word = batch["words"][batch["index"]]
+    study.EventLog().append(word, batch["id"], result=result)
+    batch["index"] += 1
+    st.session_state[STUDY_REVEAL] = False
+
+
+def _study_today() -> tuple[int, int, int]:
+    """今天背了几个（认识 / 不认识）。纯本地读流水，0 请求。"""
+    today = datetime.now().astimezone().date().isoformat()
+    rows = [r for r in study.EventLog().read_all() if str(r.get("event_ts", ""))[:10] == today]
+    known = sum(1 for r in rows if r["result"] == "known")
+    return len(rows), known, len(rows) - known
+
+
+def _study_card(word: str) -> None:
+    """一张卡：正面只有词和音标，释义点「看释义」才出来。
+
+    音标不藏——它是读音，藏着也没法回想；释义藏着是为了先让人自己回忆一遍。
+    两个主按钮一直可见：熟练的人不用多点一次「看释义」，不确定的人随时能翻。
+    """
+    row = lexicon.display_rows([word], _lexicon())[0]
+    with st.container(border=True):
+        st.markdown(
+            f"<div style='font-size:2.6rem;font-weight:600;line-height:1.25;"
+            f"letter-spacing:.01em'>{html.escape(word)}</div>",
+            unsafe_allow_html=True,
+        )
+        st.caption(f"{row['音标']} ｜ {row['词性']}")
+        if st.session_state.get(STUDY_REVEAL):
+            st.markdown(f"**{row['中文释义']}**")
+        else:
+            st.caption("先在心里想一下它的意思，想不起来就点「看释义」。")
+
+    c1, c2, c3 = st.columns([1, 1, 1])
+    c1.button("认识", type="primary", use_container_width=True, on_click=_study_mark, args=("known",))
+    c2.button("不认识", use_container_width=True, on_click=_study_mark, args=("unknown",))
+    c3.button(
+        "看释义",
+        use_container_width=True,
+        on_click=_study_reveal,
+        disabled=bool(st.session_state.get(STUDY_REVEAL)),
+    )
+
+
+def _study_generate(
+    words: list[str],
+    *,
+    provider: str,
+    model: str,
+    level: str,
+    genre: str,
+    min_coverage: float,
+    chunk_size: int | None,
+    on_hosted: bool,
+    visitor: str,
+    limit: int,
+):
+    """背完之后生成。与「生成」页走同一个 `_generate`，额度、日志、错误处理都一样。"""
+    if not words:
+        st.info("没有可用的词。")
+        return None
+    if on_hosted:
+        quota = hosted.consume(visitor, limit)
+        if not quota.allowed:
+            _log("DENY", who=visitor[:6], used=quota.used, limit=limit, where="study")
+            st.error(
+                f"今天这 {limit} 篇用完了——公共站点用的是项目侧那把 key，所以只能限额。"
+                "明天再来，或者 clone 下来填自己的 key 跑。"
+            )
+            return None
+    try:
+        return _generate(
+            "\n".join(words),
+            level=level,
+            genre=genre,
+            think=False,
+            provider=provider,
+            model=model,
+            min_coverage=min_coverage,
+            chunk_size=chunk_size,
+        )
+    except cli.CliError as exc:
+        _log("FAIL", who=visitor[:6], kind="CliError", detail=str(exc)[:120], where="study")
+        st.error(f"出错了：{exc}")
+    except Exception as exc:  # 网络、配置之外的意外
+        _log("FAIL", who=visitor[:6], kind=type(exc).__name__, detail=str(exc)[:120], where="study")
+        st.error(f"意外的错误：{exc}")
+    return None
+
+
+def _study_tab(
+    *,
+    provider: str,
+    model: str,
+    shown_model: str,
+    on_hosted: bool,
+    visitor: str,
+    limit: int,
+    level: str,
+    genre: str,
+    min_coverage: float,
+    chunk_size: int | None,
+) -> None:
+    books = _study_books()
+    pasted = st.session_state.get("words", "") or ""
+    try:
+        pasted_words = importer.parse_pasted(pasted)[0] if pasted.strip() else []
+    except Exception:  # 粘贴框里有奇怪内容也不该让背词页打不开
+        pasted_words = []
+
+    log = study.EventLog()
+    batch = st.session_state.get(STUDY_BATCH)
+
+    # —— 还没开始：选词源、定数量、看价格 ——
+    if not batch:
+        st.markdown("#### 先背一批，再用这批词生成文章")
+        st.caption(
+            "词从词书里取，不用自己粘贴。标「不认识」的词不会丢——它会一直留在待学里，"
+            "下一批优先再出现，直到你点「认识」。"
+        )
+        labels = list(books) + [f"我从「生成」页贴的词（当前 {len(pasted_words)} 个）"]
+        pick = st.radio("从哪取词", labels, horizontal=True, key=STUDY_BOOK)
+        pool = books[pick].words if pick in books else pasted_words
+        if not pool:
+            st.info(
+                "这条词源现在是空的：去「生成」页把正在背的词贴进去（或传张截图），再回来这里。"
+            )
+        n = st.slider(
+            "这一批背几个",
+            *STUDY_SIZE_RANGE,
+            value=STUDY_SIZE_DEFAULT,
+            step=1,
+            key=STUDY_SIZE,
+            help="池子里还有待学的词时按这个数量取；不够就把剩下的全给你。",
+        )
+        used, known, unknown = _study_today()
+        if used:
+            st.caption(f"今天已经背了 {used} 个：{known} 个认识、{unknown} 个还不认识。")
+
+        st.button(
+            "开始这一批" if pool else "先有词才能开始",
+            type="primary",
+            use_container_width=True,
+            disabled=not pool,
+            on_click=_study_start,
+            args=(pool, n),
+        )
+
+    # —— 一批进行中 ——
+    else:
+        words: list[str] = batch["words"]
+        index: int = batch["index"]
+        if index < len(words):
+            st.progress(index / len(words), text=f"第 {index + 1} / {len(words)} 个")
+            _study_card(words[index])
+            st.caption("这一批的进度只在这个页面里；刷新或关掉页面，这批就重新算。")
+        else:
+            rows = [r for r in log.read_all() if r.get("batch_id") == batch["id"]]
+            unknown_words = [r["word_id"] for r in rows if r["result"] == "unknown"]
+            known_n = len(rows) - len(unknown_words)
+            st.success(
+                f"这批 {len(words)} 个背完了：{known_n} 个认识，{len(unknown_words)} 个还不认识。"
+            )
+            if unknown_words:
+                st.caption("这几个下一批会再出现：" + "、".join(f"`{w}`" for w in unknown_words))
+
+            c1, c2 = st.columns([1, 1])
+            want_unknown = c1.button(
+                f"用这 {len(unknown_words)} 个生词生成" if unknown_words else "没有生词可生成",
+                type="primary",
+                use_container_width=True,
+                disabled=not unknown_words,
+            )
+            want_all = c2.button(f"用整批 {len(words)} 个词生成", use_container_width=True)
+            st.button("再来一批", use_container_width=True, on_click=_study_reset)
+
+            # 自动生成：只在「刚背完这一批」的这一次渲染里触发，且只触发一次。
+            # 默认关——自动花钱的事不该替人决定（03 §9.7）。
+            auto_n = int(st.session_state.get(STUDY_AUTO_N, STUDY_AUTO_DEFAULT))
+            auto_now = (
+                bool(st.session_state.get(STUDY_AUTO))
+                and not batch.get("generated")
+                and bool(unknown_words)
+            )
+
+            if auto_now or want_unknown or want_all:
+                # 任何一次生成都算「这一批生成过了」：否则手动生成完再重跑页面，
+                # 自动开关还开着、unknown 又非空，会再花一次钱。
+                batch["generated"] = True
+                picked = unknown_words[:auto_n] if (auto_now or want_unknown) else words
+                if picked:
+                    with st.spinner(f"正在用 {len(picked)} 个词生成文章…"):
+                        out = _study_generate(
+                            picked,
+                            provider=provider,
+                            model=model,
+                            level=level,
+                            genre=genre,
+                            min_coverage=min_coverage,
+                            chunk_size=chunk_size,
+                            on_hosted=on_hosted,
+                            visitor=visitor,
+                            limit=limit,
+                        )
+                    if out is not None:
+                        batch["record"] = out
+                        batch["record_words"] = picked
+
+            saved = batch.get("record")
+            if saved:
+                record, path, note, elapsed, _dropped = saved
+                st.caption(
+                    "这一篇用的是："
+                    + "、".join(f"`{w}`" for w in batch.get("record_words", []))
+                )
+                st.divider()
+                _show_article(record, provider=provider, model=model)
+                _show_result(record, path, note, elapsed, show_path=not on_hosted)
+
+    # —— 常显的价格与「背完自动生成」开关 ——
+    st.divider()
+    st.toggle(
+        "背完这一批，自动生成一篇文章",
+        value=False,
+        key=STUDY_AUTO,
+        help="默认关：会自动花钱的事不该替你做。打开后，在最后一张卡点完时自动用"
+        "「这批里你标了不认识的词」生成——全认识就不生成。也可以不打开，背完自己点按钮。",
+    )
+    st.slider(
+        "自动生成时最多用几个词",
+        *STUDY_AUTO_RANGE,
+        value=STUDY_AUTO_DEFAULT,
+        step=1,
+        key=STUDY_AUTO_N,
+        disabled=not bool(st.session_state.get(STUDY_AUTO)),
+        help="默认 17：等于「自动分篇」的一篇，实测 5 次全中、1 轮就够。"
+        "生词不够 17 个时全部用上。",
+    )
+    parts = [_money_hint(shown_model)]
+    if on_hosted:
+        if limit > 0:
+            parts.append(f"今天还剩 {max(0, limit - hosted.used(visitor))} 篇")
+        else:
+            parts.append(f"今天已生成 {hosted.used(visitor)} 篇（当前不限次）")
+    st.caption("💰 " + "；".join(parts) + "。生成一次就是一次真请求，按 token 计费。")
+
+
 # ---------- 页面 ----------
 
 # 是否跑在公共站点（Streamlit Cloud）。main() 里按 Secrets 判定后写入，
@@ -1331,7 +1623,7 @@ def main() -> None:
         )
         st.caption("释义是本地词典查表，0 请求、0 花费；停留时长只是别让你一直盯着它。")
 
-    tab_write, tab_history = st.tabs(["生成", "历史"])
+    tab_write, tab_study, tab_history = st.tabs(["生成", "背单词", "历史"])
 
     with tab_write:
         words_text = st.text_area(
@@ -1688,6 +1980,20 @@ def main() -> None:
             # 小屏幕上示例会落到折叠线以下，先在按钮下面给一句指路
             st.caption("↓ 下面这篇是预置示例，不用额度、不用等：先看它给什么，再贴你自己的词。")
             _show_demo(provider=provider, model=model)
+
+    with tab_study:
+        _study_tab(
+            provider=provider,
+            model=model,
+            shown_model=shown_model,
+            on_hosted=on_hosted,
+            visitor=visitor,
+            limit=limit,
+            level=LEVEL_OPTIONS[level_label],
+            genre=genre,
+            min_coverage=min_coverage,
+            chunk_size=chunk_size,
+        )
 
     with tab_history:
         _history_tab()
