@@ -38,6 +38,11 @@ EMPTY_SECRETS.write_text("[llm]\nbackend = \"auto\"\n", encoding="utf-8")
 # 断言「离线示例翻不出中文」就时灵时不灵（缓存命中时它其实是中文）。
 paths.TRANSLATE_DIR = Path(tempfile.mkdtemp()) / "translate"
 
+# 生成记录同样指到临时目录：`cli.save_markdown` 的默认目录就是 `paths.RECORDS_DIR`（调用时才读），
+# 不指走的话每跑一次测试就往仓库的 data/records 里塞几篇「离线示例、覆盖率 0%」，
+# 本地历史页会被这些垃圾条目淹没（2026-12-19 发现：测试跑了几轮，攒了 118 篇）。
+paths.RECORDS_DIR = Path(tempfile.mkdtemp()) / "records"
+
 READY_SECRETS = Path(tempfile.mkdtemp()) / "ready_secrets.toml"
 READY_SECRETS.write_text(
     """
