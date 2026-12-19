@@ -4,14 +4,14 @@
 
 ### 先试再说
 
-- 国内直连（推荐）：[魔搭创空间 · 单词成文](https://modelscope.cn/studios/AdranLee/vocab-reader)
-- 海外备用：[vocab-reader.streamlit.app](https://vocab-reader.streamlit.app)
+- 直接打开（推荐）：[adranlee-vocab-reader.ms.show](https://adranlee-vocab-reader.ms.show) —— 打开就是应用本体
+- 想在魔搭上收藏、看项目：[魔搭创空间页](https://www.modelscope.cn/studios/AdranLee/vocab-reader) —— 外面多一层壳，里面是同一个应用
 
 打开就有东西看：页面上预先放着一篇**已经生成好的示例短文**（目标词加粗、底部给覆盖率），不用先注册、先贴词、先等模型。看完觉得对味，再把你自己正在背的词粘进去，点生成，得到属于你的那篇。
 
-不用装 Python、不用填 key（站点用的是项目侧那把；生成在开发期不限次）。免费实例闲置会休眠，第一次打开可能要等一会儿：Streamlit 那个点页面上的「Yes, get this app back up!」，魔搭那个等它自己拉起即可。
+不用装 Python、不用填 key（站点用的是项目侧那把；每位访客每天 66 篇）。应用闲置会休眠，第一次打开可能要等半分钟，页面会提示你点一下唤醒。
 
-> 为什么有两个入口：Streamlit 的域名在 Google Cloud 上，国内手机流量基本连不上（实测解析到 `35.201.127.49`、响应头 `Via: 1.1 google`，校园网能通但要等 20 秒左右）。魔搭创空间在国内直连，所以国内传播优先给前一个链接。部署细节见 `DEPLOY-MODELSCOPE.md`。
+> 为什么只给一个入口：`streamlit.app` 那个是早期的部署，免费实例一闲置就睡，打开先看到「Zzzz」和「Yes, get this app back up!」，得先手动唤醒；而且它的域名在 Google Cloud 上，国内手机流量基本连不上（实测解析到 `35.201.127.49`、响应头 `Via: 1.1 google`）。所以对外只发 `ms.show` 那一个，创空间页留着自己收藏用。部署细节见 `DEPLOY-MODELSCOPE.md`。
 
 ## 这是什么
 
@@ -153,7 +153,7 @@ streamlit run app.py
 | GLM-5.4 | 19.8s | 0.042 元 | 延迟最稳，质量备胎 |
 | Qwen3.8-Flash | 26.0s | 0.0082 元 | 阿里云百炼；**学生用高校计划体验金≈免费** |
 
-按 DeepSeek Flash 算：**一篇不到 0.01 元，100 篇 0.6 元，每天 3 篇一年约 6 元。** 完整横评数据在 `docs/06-测试记录.md`。
+**看模型，不看项目。** 公共站点跑的是 Qwen3.8-Flash：界面写的「实测一篇约 0.008 元」就是这个数，**100 篇约 0.8 元**。自己本地跑默认接 DeepSeek Flash，一篇 0.006 元、100 篇 0.6 元。所以对外报价必须带模型名——不带名字的那句话，换一次模型就过期了。完整横评数据在 `docs/06-测试记录.md`。
 
 **在校学生先看这一条**：阿里云「高校计划」给 300 元体验金，用它跑通义千问基本等于免费，够写几万篇了。把 `secrets.example.toml` 里 `[provider.qwen]` 的 key 填上、`[llm] provider` 改成 `"qwen"` 即可。代价是它比默认那家慢一倍多、正文偏提纲式——先用免费的试手感，觉得顺手就继续用，想更自然再换回 DeepSeek。
 
