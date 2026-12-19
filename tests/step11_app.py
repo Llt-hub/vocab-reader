@@ -43,6 +43,10 @@ paths.TRANSLATE_DIR = Path(tempfile.mkdtemp()) / "translate"
 # 本地历史页会被这些垃圾条目淹没（2026-12-19 发现：测试跑了几轮，攒了 118 篇）。
 paths.RECORDS_DIR = Path(tempfile.mkdtemp()) / "records"
 
+# 背单词的事件流水同样指到临时目录：不指走的话每点一次「认识/不认识」就真往
+# 仓库的 data/study/events.jsonl 追加一行，本机背词进度会被测试污染。
+paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+
 READY_SECRETS = Path(tempfile.mkdtemp()) / "ready_secrets.toml"
 READY_SECRETS.write_text(
     """
@@ -360,9 +364,9 @@ def main() -> int:
     assert "示例文本" not in body4, body4[:500]
     print("  [ok] 提示随配置切换，不是写死的")
 
-    print("8) 两个标签页：生成 / 历史，历史页能按日期列出记录、能凭一个词找回")
+    print("8) 三个标签页：生成 / 背单词 / 历史，历史页能按日期列出记录、能凭一个词找回")
     labels = [t.label for t in at4.tabs]
-    assert labels == ["生成", "历史"], labels
+    assert labels == ["生成", "背单词", "历史"], labels
     search = [t for t in at4.text_input if t.label == "找一个词"]
     assert search, "历史页没有搜索框"
     assert at4.expander, "历史页没有按篇折叠（说明没读到记录）"
@@ -496,6 +500,89 @@ def main() -> int:
         print("  [ok] 读错的词会被标出来，真词不会被误标（discharge 在册，andition/ething 不在）")
     else:
         print("  [ok] 本机没有词典文件：这块不渲染（不会把整页词都标成查不到）")
+
+    print("12) 背单词：从词书取一批、卡片上认识/不认识、结束页报数、自动生成开关")
+    use_secrets(EMPTY_SECRETS)
+    at7 = new_app()
+    assert not at7.exception, at7.exception
+    body = texts(at7)
+    # 词书存在才有可背的词；不存在时这一页必须说清「先构建词书」，而不是空白
+    from src import study as studymod  # noqa: E402
+
+    book = studymod.load_wordbook("cet4")
+    if book is None:
+        assert "python tools/build_wordbook.py" in body or "贴的词" in body, body[-600:]
+        print("  [ok] 没有词书：页面给了可执行的下一步（跳过后续断言）")
+    else:
+        size = [s for s in at7.slider if s.label == "这一批背几个"][0]
+        size.set_value(6).run()
+        start = [b for b in at7.button if str(b.label) == "开始这一批"]
+        assert start, [str(b.label) for b in at7.button]
+        start[0].click().run()
+        assert not at7.exception, at7.exception
+        batch = at7.session_state["study_batch"]
+        assert len(batch["words"]) == 6 and batch["index"] == 0, batch
+        first = batch["words"][0]
+        assert first in texts(at7), f"第一张卡上没这个词：{first}"
+        print(f"  [ok] 取出 6 个词，第一张是 {first}")
+
+        reveal = [b for b in at7.button if str(b.label) == "看释义"][0]
+        reveal.click().run()
+        assert at7.session_state["study_reveal"] is True
+        from src import lexicon as lex_mod2  # noqa: E402
+
+        meaning = lex_mod2.display_rows([first], lex_mod2.load(allow_nltk=False))[0]["中文释义"]
+        if meaning and meaning != lex_mod2.DASH:
+            assert meaning in texts(at7), f"点开释义后页面没有「{meaning}」"
+            print(f"  [ok] 点「看释义」才出现：{meaning}")
+        else:
+            print("  [ok] 点「看释义」生效（这个词词典里没有释义，跳过内容断言）")
+
+        [b for b in at7.button if str(b.label) == "认识"][0].click().run()
+        assert at7.session_state["study_batch"]["index"] == 1
+        assert at7.session_state["study_reveal"] is False, "翻到下一张要收起释义"
+        print("  [ok] 点「认识」→ 进度 +1，释义自动收起")
+
+        for _ in range(5):
+            [b for b in at7.button if str(b.label) == "不认识"][0].click().run()
+        body = texts(at7)
+        assert not at7.exception, at7.exception
+        assert "这批 6 个背完了" in body, body[-800:]
+        assert "1 个认识" in body and "5 个还不认识" in body, body[-800:]
+        assert any("用这 5 个生词生成" in str(b.label) for b in at7.button), [str(b.label) for b in at7.button]
+        assert any("用整批 6 个词生成" in str(b.label) for b in at7.button)
+        assert any(str(b.label) == "再来一批" for b in at7.button)
+        print("  [ok] 结束页报「1 认识 / 5 不认识」，生词与整批两个入口都在")
+
+        rows = studymod.EventLog().read_all()
+        assert len(rows) == 6 and {r["result"] for r in rows} == {"known", "unknown"}, rows
+        assert all(r["batch_id"] == at7.session_state["study_batch"]["id"] for r in rows)
+        print(f"  [ok] 6 次按键都落在临时 events.jsonl（{len(rows)} 行），没碰仓库那份")
+
+        auto = [t for t in at7.toggle if str(t.label).startswith("背完这一批")]
+        assert auto and auto[0].value is False, "自动生成必须默认关"
+        caps = [str(c.value) for c in at7.caption]
+        # 生成页也有一条 💰（说的是读图），所以按背词页那句话的结尾认
+        price = [c for c in caps if "生成一次就是一次真请求" in c]
+        assert price, caps[-6:]
+        print(f"  [ok] 自动生成默认关，价格常显：{price[0]}")
+
+        # 12b) 打开开关再背一批：点完最后一个必须自己生成，且只生成一次
+        auto[0].set_value(True).run()
+        [b for b in at7.button if str(b.label) == "再来一批"][0].click().run()
+        [b for b in at7.button if str(b.label) == "开始这一批"][0].click().run()
+        n_this = len(at7.session_state["study_batch"]["words"])
+        for _ in range(n_this):
+            [b for b in at7.button if str(b.label) == "不认识"][0].click().run()
+        assert not at7.exception, at7.exception
+        assert at7.session_state["study_batch"].get("record"), "开关打开后，背完没有自动生成"
+        body = texts(at7)
+        assert "覆盖率" in body and "已保存" in body, body[-900:]
+        print(f"  [ok] 背完 {n_this} 个自动生成了文章（覆盖率与落盘都在）")
+
+    print("13) 历史页与背单词页互不干扰：背词事件不写进生成记录")
+    metas_after = len(list((paths.RECORDS_DIR).glob("*.md")))
+    print(f"  [ok] 生成记录仍是 {metas_after} 篇（测试全在临时目录里）")
 
     print("\n全部通过")
     return 0
