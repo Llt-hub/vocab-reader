@@ -368,9 +368,9 @@ def main() -> int:
     opts = box.options
     # 「配置里的默认」必须把解析出来的名字写出来，不能只写「默认」
     assert opts[0].startswith("配置里的默认（deepseek / deepseek-flash）"), opts
-    # 被选为默认的那家要带标记，价格要带量级
+    # 被选为默认的那家要带标记，价格要带量级（V0.7.23 起一律按元，不再用分）
     ds = [o for o in opts if o.startswith("deepseek / deepseek-flash")][0]
-    assert "· 默认" in ds and "分/篇" in ds, ds
+    assert "· 默认" in ds and "元" in ds and "分" not in ds, ds
     # 只填了 key、没写 model 的 zhipu 应从 models.toml 补出模型名，而不是显示「默认模型」
     zp = [o for o in opts if o.startswith("zhipu / ")][0]
     assert "glm-5.3-flash" in zp, zp
