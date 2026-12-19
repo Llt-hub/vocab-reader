@@ -1287,6 +1287,35 @@ def main() -> None:
             "被丢掉的内容会在下面列出来（词组暂不支持）。",
         )
 
+        # 词一贴进来就说一句人话：这批里几个是四六级词表里的词。
+        # 只提示、**不做筛选**：词库是通用词库，一旦给筛选器，人会以为词是按考试编的。
+        # 也只数「在表里」的，不说「其余不是六级词」——ECDICT 有 74% 的词压根没有考试标签。
+        # 六级表里本来就含九成四级词（3,846 个四级词里 3,450 个也标了六级），
+        # 所以多数情况下只说一个数：说「7 个六级、6 个四级」会让人以为凑出了 13 个词。
+        _exam = lexicon.exam_tags()
+        if _exam:
+            try:
+                _pasted = importer.parse_pasted(words_text)[0]
+            except Exception:  # 粘贴框里有奇怪内容，这句提示不值得让页面报错
+                _pasted = []
+            _counts = lexicon.exam_tag_counts(_pasted, _exam)
+            _total = len({w.lower() for w in _pasted})
+            _n6, _n4 = _counts.get("cet6", 0), _counts.get("cet4", 0)
+            _either = len(
+                {w.lower() for w in _pasted} & (_exam["cet6"] | _exam["cet4"])
+            )
+            if _either:
+                if _either == _n6:
+                    _head = f"{_either} 个在六级词表里"
+                elif _either == _n4:
+                    _head = f"{_either} 个在四级词表里"
+                else:
+                    _head = f"{_either} 个在四六级词表里（六级 {_n6}、四级 {_n4}）"
+                st.caption(
+                    f"这批 {_total} 个词里，{_head}"
+                    "（ECDICT 标签，只做提示、不影响生成；没标的不代表不是该考试的词）。"
+                )
+
         def _fill_sample() -> None:
             # 回调在脚本重跑之前执行，这时给带 key 的控件赋值是安全的
             st.session_state["words"] = SAMPLE
