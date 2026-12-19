@@ -188,6 +188,35 @@ def main() -> int:
         assert study.BatchLog(bad).latest(now=now) is None, "时间戳解析不了就当作过期"
         print("  [ok] 落盘归一、latest 只取最近、6 小时边界、空批次拒绝、坏行与坏时间戳都安全降级")
 
+    print("8d) BatchLog.attach：批次补上「生成过哪一篇」，恢复回来就知道")
+    with tempfile.TemporaryDirectory() as tmp:
+        slog = study.BatchLog(Path(tmp) / "batches.jsonl")
+        now = datetime(2026, 12, 19, 10, 0, 0).astimezone()
+        slog.start("b1", ["abandon", "breeze"], book="cet4", ts=now)
+        slog.start("b2", ["naive"], ts=now.replace(hour=11))
+        assert slog.attach("b9", record="x.md") is None, "找不到这一批就不写"
+        assert len(slog.read_all()) == 2, "找不到批次不能顺手加一行"
+        row = slog.attach(
+            "b1",
+            record=r"C:\logs\2026-12-19-1000-ab12.md",
+            record_words=["Abandon", " "],
+            ts=now.replace(minute=5),
+        )
+        assert row["record"] == "2026-12-19-1000-ab12.md", "只存文件名：线上容器路径每次都不一样"
+        assert row["record_words"] == ["abandon"], row
+        assert row["generated_at"].startswith("2026-12-19T10:05"), row
+        latest = slog.latest(now=now.replace(hour=12))
+        assert latest["batch_id"] == "b2" and "record" not in latest, "别的批次不能被带上"
+        rows = slog.read_all()
+        assert len(rows) == 2 and rows[0]["record"].endswith(".md"), "一批只占一行，补字段不新增行"
+        assert rows[1]["words"] == ["naive"], "重写不能改坏另一行"
+        assert not list(Path(tmp).glob("*.tmp")), "临时文件不留残渣"
+        # 同一批再生成一次 = 覆盖，不是追加
+        slog.attach("b1", record="new.md", record_words=["abandon"])
+        rows = slog.read_all()
+        assert len(rows) == 2 and [r for r in rows if r["batch_id"] == "b1"][0]["record"] == "new.md"
+        print("  [ok] 补字段不新增行、只存文件名、找不到批次不写、临时文件不留残渣、再补是覆盖")
+
     print("9) EventLog：非法输入当场报错，不做静默容错")
     with tempfile.TemporaryDirectory() as tmp:
         log = study.EventLog(Path(tmp) / "events.jsonl")
