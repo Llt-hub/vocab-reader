@@ -17,6 +17,9 @@ REVIEWS_FILE = DATA_DIR / "reviews.jsonl"
 # 背单词：词书（生成物，入库）与学习事件流水（运行期数据，不入库）
 STUDY_DIR = DATA_DIR / "study"
 STUDY_EVENTS_FILE = STUDY_DIR / "events.jsonl"
+# 每一批「计划背哪几个词」单独一行（V0.7.42）：事件只记「标了什么」，恢复一次半途的批次
+# 还需要知道「这一批本来是哪 12 个、按什么顺序」——不落这份，刷新后就只剩标过的词。
+STUDY_BATCHES_FILE = STUDY_DIR / "batches.jsonl"
 
 EXAMPLES_DIR = ROOT / "examples"
 LOG_DIR = ROOT / "log"

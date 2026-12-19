@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -46,6 +47,8 @@ paths.RECORDS_DIR = Path(tempfile.mkdtemp()) / "records"
 # 背单词的事件流水同样指到临时目录：不指走的话每点一次「认识/不认识」就真往
 # 仓库的 data/study/events.jsonl 追加一行，本机背词进度会被测试污染。
 paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+# 批次计划（V0.7.42）同理：不然续传测试会接上本机真实的那一批。
+paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
 
 READY_SECRETS = Path(tempfile.mkdtemp()) / "ready_secrets.toml"
 READY_SECRETS.write_text(
@@ -589,6 +592,46 @@ def main() -> int:
     print("13) 历史页与背单词页互不干扰：背词事件不写进生成记录")
     metas_after = len(list((paths.RECORDS_DIR).glob("*.md")))
     print(f"  [ok] 生成记录仍是 {metas_after} 篇（测试全在临时目录里）")
+
+    print("14) 批次续传：背到第 3 个「关掉」，新会话接着第 4 个；超 6 小时不再续")
+    # 换一套干净的临时目录，别接上第 12/12b 那两批
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    at8 = new_app()
+    [s for s in at8.slider if s.label == "这一批背几个"][0].set_value(6).run()
+    [b for b in at8.button if str(b.label) == "开始这一批"][0].click().run()
+    words = list(at8.session_state["study_batch"]["words"])
+    assert len(words) == 6, words
+    for _ in range(3):
+        [b for b in at8.button if str(b.label) == "认识"][0].click().run()
+    assert at8.session_state["study_batch"]["index"] == 3
+    print(f"  [ok] 背了 3 个：{words[:3]}")
+
+    at9 = new_app()  # 新会话 = 关掉页面再打开
+    back = at9.session_state.get("study_batch") or {}
+    assert back, "刷新后没有把上一批接回来"
+    assert back["words"] == words, (back["words"], words)
+    assert back["index"] == 3, back
+    assert words[3] in texts(at9), "接回来的位置不对"
+    assert any("接着上次那一批" in str(c.value) for c in at9.caption), [str(c.value) for c in at9.caption][-4:]
+    print(f"  [ok] 新会话接回第 4 / {len(words)} 个：{words[3]}")
+
+    # 把这一批的开始时间改到很远以前：超过 6 小时就不该再续
+    rows = [
+        json.loads(line)
+        for line in paths.STUDY_BATCHES_FILE.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert rows, "批次没有落盘"
+    rows[-1]["started_at"] = "2026-01-01T08:00:00+08:00"
+    paths.STUDY_BATCHES_FILE.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8"
+    )
+    at10 = new_app()
+    assert not at10.session_state.get("study_batch"), "超过 6 小时不该再续"
+    assert any(str(b.label) == "开始这一批" for b in at10.button), "过期后应回到开始页"
+    print("  [ok] 超过 6 小时：回到开始页，不接旧批次")
 
     print("\n全部通过")
     return 0

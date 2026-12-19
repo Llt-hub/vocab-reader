@@ -31,6 +31,11 @@ from .lexicon import freq_ranks, normalize_token
 WORD_BOOKS = {"cet4": "四级词集", "cet6": "六级词集"}
 RESULTS = ("known", "unknown")
 
+# 一批多久之内还能接着背（V0.7.42）。6 小时是按「一口气背完」的常识定的：
+# 早上开始、中午临时关掉，回来还能接上；隔夜就不再续，免得第二天打开还停在昨天半批上。
+# 不做「跨自然日就算新批次」：跨零点但只过了 20 分钟的情况更常见（睡前打开），按小时算更贴合实际。
+BATCH_TTL_HOURS = 6
+
 DEFAULT_CONTEXT = "study"
 
 
@@ -220,6 +225,19 @@ class EventLog:
                 counts[row["result"]] = counts.get(row["result"], 0) + 1
         return {"total": sum(counts.values()), **counts}
 
+    def batch_words(self, batch_id: str) -> list[str]:
+        """这一批里已经标过结果的词，按标的先后去重（续传时数「已经过到第几个」）。"""
+        seen: set[str] = set()
+        out: list[str] = []
+        for row in self.read_all():
+            if row.get("batch_id") != batch_id:
+                continue
+            word = row["word_id"]
+            if word not in seen:
+                seen.add(word)
+                out.append(word)
+        return out
+
     def pending(self, limit: int | None = None) -> list[str]:
         """还没掌握的词：最新一次是「不认识」，之后没再标「认识」。
 
@@ -237,3 +255,77 @@ class EventLog:
         stuck = sorted((ts, word) for word, (result, ts) in last.items() if result == "unknown")
         words = [word for _, word in stuck]
         return words[:limit] if limit else words
+
+
+class BatchLog:
+    """每一批「计划背哪几个词」一行 jsonl（V0.7.42）。
+
+    为什么事件流水不够：事件只记「谁标了什么结果」，不知道「这一批还有哪几个词没轮到」。
+    刷新之后要接上原来那一张卡，就必须知道当初的完整词表与顺序，所以批次单独落一份。
+    两份日志的职责不重叠：batches 记计划，events 记结果；派生出来的是「第几个」。
+
+    同样只追加、不改写、坏行跳过——运行期日志不该让页面打不开。
+    """
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = Path(path) if path is not None else paths.STUDY_BATCHES_FILE
+
+    def start(
+        self,
+        batch_id: str,
+        words: list[str] | tuple[str, ...],
+        *,
+        book: str = "",
+        ts: datetime | None = None,
+    ) -> dict:
+        cleaned = [normalize_token(w) for w in words]
+        cleaned = [w for w in cleaned if w]
+        if not cleaned:
+            raise ValueError("空批次不能落盘")
+        row = {
+            "batch_id": str(batch_id),
+            "started_at": (ts or datetime.now()).astimezone().isoformat(timespec="seconds"),
+            "book": book,
+            "words": cleaned,
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+        return row
+
+    def read_all(self) -> list[dict]:
+        if not self.path.exists():
+            return []
+        rows: list[dict] = []
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and row.get("batch_id") and isinstance(row.get("words"), list):
+                rows.append(row)
+        return rows
+
+    def latest(self, *, ttl_hours: float = BATCH_TTL_HOURS, now: datetime | None = None) -> dict | None:
+        """最近一批；超过 ttl_hours 就当作没有（返回 None，让页面从头开始）。
+
+        解析不了的时间戳一律当作过期：宁可从新开始，也不要让人打开页面看到一批
+        来路不明的半截词。
+        """
+        rows = self.read_all()
+        if not rows:
+            return None
+        row = rows[-1]
+        try:
+            started = datetime.fromisoformat(str(row.get("started_at")))
+        except ValueError:
+            return None
+        if started.tzinfo is None:
+            started = started.astimezone()
+        age = (now or datetime.now().astimezone()) - started
+        if age.total_seconds() > ttl_hours * 3600:
+            return None
+        return row
