@@ -42,6 +42,15 @@ _SLASH_PHONETIC = re.compile(r"/[^/\n]{1,40}/")
 # 括号包起来的一段（圆括号、方括号、全角括号都算）
 _BRACKETED = re.compile(r"[\[\(（]([^\]\)）\n]{1,40})[\]\)）]")
 
+# 词条行的头：一个单词，紧跟一段音标（斜杠或方括号）。
+# 课本与背词 App 的词条行长这样：
+#   automotive /ˌɔːtəˈmɒtɪv/ a. connected with vehicles which are driven by engines 汽车的
+# 剥掉音标之后，行里还剩「connected / with / vehicles ...」七八个英文词，整行被判成词组丢掉——
+# 词是真的在行首，却被释义连累。认出「单词 + 音标」这个头，就只取那个词，后面整段释义不用管。
+_PHONETIC_HEAD = re.compile(
+    r"^([A-Za-z][A-Za-z'\u2019\-]*)\s*(?:/[^/\n]{1,40}/|\[[^\]\n]{1,40}\])"
+)
+
 # 词性标注，出现在释义里不该被当成目标词（v. n. adj. ...）
 _POS = {
     "v", "vt", "vi", "n", "adj", "adv", "prep", "conj", "pron", "num",
@@ -109,6 +118,11 @@ def parse_pasted(text: str) -> tuple[list[str], list[Dropped]]:
         body = _INDEX.sub("", line)
         # 行内的序号（"abandon 2. lasting"）也去掉，只是排版噪音
         body = _INLINE_INDEX.sub(" ", body)
+        # 「单词 + 音标」开头的词条行：只认行首那个词，后面的英文释义不参与取词。
+        # 必须在剥音标之前做——剥完音标，「/.../」这条线索就没了（06 §2.47）。
+        head = _PHONETIC_HEAD.match(body)
+        if head and not _CJK.search(head.group(1)):
+            body = head.group(1)
         # 音标先剥掉，否则斜杠里的字母会被当成"第二个单词"，整行被判成词组
         body = _strip_phonetic(body)
 

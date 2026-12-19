@@ -168,6 +168,27 @@ def main() -> int:
         assert any("词组" in d.reason for d in drops), (line, [d.reason for d in drops])
     print("  [ok] a good habit / I am here / give up 仍被判成词组，不会只取后半截")
 
+    print("15) 词条行：单词 + 音标 + 一长串英文释义，只取行首那个词")
+    # 课本与背词 App 的词条行是这个形状（06 §2.47）。剥掉音标后还剩七八个英文词，
+    # 整行会被判成词组丢掉——词明明在行首，却被英文释义连累。
+    cases = {
+        "automotive /ˌɔːtəˈmɒtɪv/ a. connected with vehicles which are driven by engines 汽车的": "automotive",
+        "loop /lʌp/ n. a shape like a curve or circle made by a line curving right round and crossing itself 环形": "loop",
+        "clog [klɒɡ] v. to block something or to become blocked (使)阻塞,堵塞": "clog",
+        "spotlight /ˈspɒtlaɪt/n. attention from newspapers, television and the public 媒体和公众注意": "spotlight",
+    }
+    for line, expect in cases.items():
+        got, drops = importer.parse_pasted(line)
+        assert got == [expect], (line, got, [d.reason for d in drops])
+    print("  [ok] 4 个词条行都只认行首那个词，后面的英文释义不会把整行判成词组")
+
+    print("16) 词条行规则不碰真词组")
+    for line in ("take off /teɪk ɒf/ 起飞", "listen to /ˈlɪsn tuː/ 听"):
+        got, drops = importer.parse_pasted(line)
+        assert got == [], (line, got)
+        assert any("词组" in d.reason for d in drops), (line, [d.reason for d in drops])
+    print("  [ok] take off / listen to 带音标也仍是词组，不会被截成 take / listen")
+
     print("\n全部通过")
     return 0
 
