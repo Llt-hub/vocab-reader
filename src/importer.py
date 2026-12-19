@@ -123,6 +123,14 @@ def parse_pasted(text: str) -> tuple[list[str], list[Dropped]]:
             # 去掉词性标记：它们是释义的一部分，不是用户要背的词
             candidates = [t for t in tokens if normalize_token(t) not in _POS]
 
+            # 项目符号在 OCR 里常常被读成单个字母：△ → D、○ → O、□ → A。
+            # 手写笔记几乎每行都以这种符号打头，于是「D guild n. 同一工作」成了两个英文词，
+            # 整行被判成词组丢掉——实测一张 10 个目标词的笔记只活下来 1 个（06 §2.40）。
+            # 只剥**段首**的单字母，剥完必须还有词：单字母本身当不了目标词，
+            # 而「a good habit」这种真词组剥掉 a 之后仍有两个词，照样会被下面的规则挡掉。
+            while len(candidates) > 1 and len(candidates[0]) == 1:
+                candidates = candidates[1:]
+
             if not candidates:
                 if _CJK.search(segment):
                     pending.append(Dropped(segment, "只有中文，没有英文单词", lineno))

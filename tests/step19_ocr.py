@@ -126,6 +126,23 @@ def main() -> None:
     assert r.ok is False and hard.calls == 1
     print("   可重试的重试一次（共 2 次），不可重试的只发 1 次")
 
+    print("8) 手写笔记：△ 被读成 D 也必须能提出词")
+    # 真图（06 §2.40）：每行一个 △，OCR 读成 D，修好前一张 10 词的笔记只活下来 1 个
+    HANDNOTE = """No. Date.
+D guild n. 同一工作、共理或目标的协会
+D vice n. 反对（黄赌毒罪）的
+like a bad habit）pref. 行为准则，法规
+D code n. 码，代码
+D collect v. 收集，收纳
+D affair n. 事，事情
+D plot n. 故事情节
+D sort v. 分类，整理，分类处理
+"""
+    r = ocr.read_words(PNG, backend=Fake(HANDNOTE))
+    assert r.ok is True
+    assert r.words == ["guild", "vice", "code", "collect", "affair", "plot", "sort"], r.words
+    print(f"   7 个词全提出来：{', '.join(r.words)}（注释那行的词组被挡掉）")
+
     print("\n全部通过")
 
 
