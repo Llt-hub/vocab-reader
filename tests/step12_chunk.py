@@ -176,7 +176,8 @@ def main() -> int:
 
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=90).run()
     at.text_area(key="words").set_value(", ".join(words(40))).run()
-    at.button[0].click().run()
+    # 按标签点：V0.7.41 起「背单词」是第一个 tab，button[0] 已经是「开始这一批」了
+    [b for b in at.button if str(b.label) == "生成文章"][0].click().run()
     assert not at.exception, at.exception
     caps = [str(c.value) for c in at.caption]
     assert any(c.startswith("这次会分成 3 篇") for c in caps), caps

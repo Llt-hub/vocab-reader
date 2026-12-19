@@ -134,7 +134,7 @@ def main() -> int:
     print("  [ok] 认出 4 个词，重复与词组都给了原因")
 
     print("3) 点「生成文章」：出正文、覆盖率、缺失词、落盘路径")
-    at.button[0].click().run()
+    [b for b in at.button if str(b.label) == "生成文章"][0].click().run()
     assert not at.exception, at.exception
     body = texts(at)
     assert "覆盖率" in body and "缺失词" in body and "已保存" in body, body[:900]
@@ -252,7 +252,7 @@ def main() -> int:
     print("4f) 先单段、后整篇：整篇请求不带中文，单段译文不占位且被整篇版本取代")
     at_one = new_app()
     at_one.text_area(key="words").set_value("1. abandon 放弃\nnaive\nlasting\ngenuine").run()
-    at_one.button[0].click().run()
+    [b for b in at_one.button if str(b.label) == "生成文章"][0].click().run()
     strips_one = [b for b in at_one.button if "看这段的中文" in str(getattr(b, "help", ""))]
     assert len(strips_one) >= 3, f"细线数异常：{len(strips_one)}"
 
@@ -307,7 +307,7 @@ def main() -> int:
         "assess, assign, assume, attribute, authority, benefit, bias, capacity, challenge, "
         "coherent, collapse, commit, compensate, complex"
     ).run()
-    at_split.button[0].click().run()
+    [b for b in at_split.button if str(b.label) == "生成文章"][0].click().run()
     labels = [str(b.label) for b in at_split.button]
     assert any("译整篇" in s and "2 篇" in s and "2 次请求" in s for s in labels), labels
     assert not at_split.exception, at_split.exception
@@ -344,14 +344,14 @@ def main() -> int:
 
     print("5)「填入示例词表」按钮把词塞进输入框")
     at2 = new_app()
-    at2.button[1].click().run()
+    [b for b in at2.button if str(b.label) == "填入示例词表"][0].click().run()
     filled = at2.text_area(key="words").value
     assert filled.strip() and "ambiguous" in filled, repr(filled)
     print("  [ok] 示例词表已填入")
 
     print("6) 空输入点生成：给提示，不崩")
     at3 = new_app()
-    at3.button[0].click().run()
+    [b for b in at3.button if str(b.label) == "生成文章"][0].click().run()
     assert not at3.exception, at3.exception
     assert any("先贴几个单词" in str(e.value) for e in at3.error), texts(at3)[:400]
     print("  [ok] 空输入被拦住")
@@ -366,7 +366,7 @@ def main() -> int:
 
     print("8) 三个标签页：生成 / 背单词 / 历史，历史页能按日期列出记录、能凭一个词找回")
     labels = [t.label for t in at4.tabs]
-    assert labels == ["生成", "背单词", "历史"], labels
+    assert labels == ["背单词", "生成", "历史"], labels  # V0.7.41：背单词挪到第一位
     search = [t for t in at4.text_input if t.label == "找一个词"]
     assert search, "历史页没有搜索框"
     assert at4.expander, "历史页没有按篇折叠（说明没读到记录）"
@@ -549,10 +549,11 @@ def main() -> int:
         assert not at7.exception, at7.exception
         assert "这批 6 个背完了" in body, body[-800:]
         assert "1 个认识" in body and "5 个还不认识" in body, body[-800:]
-        assert any("用这 5 个生词生成" in str(b.label) for b in at7.button), [str(b.label) for b in at7.button]
+        assert "生词是累计的" in body and "5 个词还没掌握" in body, body[-800:]
+        assert any("用累计 5 个生词生成" in str(b.label) for b in at7.button), [str(b.label) for b in at7.button]
         assert any("用整批 6 个词生成" in str(b.label) for b in at7.button)
         assert any(str(b.label) == "再来一批" for b in at7.button)
-        print("  [ok] 结束页报「1 认识 / 5 不认识」，生词与整批两个入口都在")
+        print("  [ok] 结束页报「1 认识 / 5 不认识」，累计生词与整批两个入口都在")
 
         rows = studymod.EventLog().read_all()
         assert len(rows) == 6 and {r["result"] for r in rows} == {"known", "unknown"}, rows
@@ -578,7 +579,12 @@ def main() -> int:
         assert at7.session_state["study_batch"].get("record"), "开关打开后，背完没有自动生成"
         body = texts(at7)
         assert "覆盖率" in body and "已保存" in body, body[-900:]
-        print(f"  [ok] 背完 {n_this} 个自动生成了文章（覆盖率与落盘都在）")
+        # 第二批也全标不认识：累计池必须比第一批大，且页面上的数字与底层算出来的一致
+        stuck_n = len(studymod.EventLog().pending())
+        assert stuck_n > 5, f"两批全标不认识，累计该超过 5 个，实际 {stuck_n}"
+        labels_now = [str(b.label) for b in at7.button]
+        assert any(f"用累计 {stuck_n} 个生词生成" in lab for lab in labels_now), labels_now
+        print(f"  [ok] 背完 {n_this} 个自动生成了文章（覆盖率与落盘都在），累计生词 {stuck_n} 个")
 
     print("13) 历史页与背单词页互不干扰：背词事件不写进生成记录")
     metas_after = len(list((paths.RECORDS_DIR).glob("*.md")))
