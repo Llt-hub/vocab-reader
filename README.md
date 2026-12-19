@@ -325,6 +325,14 @@ provider = "siliconflow"
 
 ---
 
+## 更新日志
+
+每一版改了什么、为什么这么改、当时的实测数字，都在 [`docs/07-版本更新日志.md`](docs/07-版本更新日志.md)：远到 V0.1.1 的文档级调整，近到 V0.7.27 的「读错的词只标出来、不替人删」，每个版本都挂着提交号和 `06` 的实验小节，数字可以回溯。
+
+只记对外能感觉到的变化；纯重构和测试补充归并进所属版本，不单独占一条。
+
+---
+
 ## 目录
 
 ```
@@ -339,7 +347,7 @@ src/
   pricing.py        按 token 用量折算成元
   config.py         读 secrets.toml / 环境变量，多 provider 支持
   llm/              后端适配：openai_compat / demo_static（离线）
-docs/               设计与测试记录（06 里有全部实测数据）
+docs/               设计与测试记录（06 里有全部实测数据，07 是版本更新日志）
 tests/              step1–step19，每个脚本自带断言，直接 python 跑
 app.py              Streamlit 单页界面（`streamlit run app.py`）
 models.toml         横评用的候选模型清单
