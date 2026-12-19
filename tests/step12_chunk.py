@@ -171,6 +171,8 @@ def main() -> int:
     secrets = Path(tempfile.mkdtemp()) / "empty_secrets.toml"
     secrets.write_text('[llm]\nbackend = "auto"\n', encoding="utf-8")
     paths.SECRETS_FILE = secrets
+    # 同 step11：AppTest 点「生成」会把记录写进 paths.RECORDS_DIR，不指走就塞进仓库的 data/records
+    paths.RECORDS_DIR = Path(tempfile.mkdtemp()) / "records"
 
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=90).run()
     at.text_area(key="words").set_value(", ".join(words(40))).run()
