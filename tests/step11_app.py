@@ -138,13 +138,19 @@ def main() -> int:
     # 难度画像（V0.7.35）：本地查表，指标只报不改正文，覆盖率不该被它影响
     from src import lexicon as check_lex  # noqa: E402
 
-    if check_lex.exam_tags():
-        assert "难度：四级词" in body, body[-900:]
-        assert "分母" in body, body[-900:]
-        print("  [ok] 覆盖率下面多了难度一行（含分母词数）")
+    has_tags = bool(check_lex.exam_tags())
+    has_freq = bool(check_lex.freq_ranks())
+    if has_tags or has_freq:
+        assert "难度：" in body, body[-900:]
+        assert "词）" in body, body[-900:]
+        if has_freq:
+            assert "5000词外" in body, body[-900:]
+        if has_tags:
+            assert "四级" in body, body[-900:]
+        print(f"  [ok] 覆盖率下面多了难度一行（标签={has_tags} 词频={has_freq}）")
     else:
-        assert "难度：四级词" not in body, "没有标签索引时不该硬报数"
-        print("  [ok] 没有标签索引：整行不出现，不显示假的 0%")
+        assert "难度：" not in body, "两个索引都没有时不该硬报数"
+        print("  [ok] 没有索引：整行不出现，不显示假的 0%")
     print("  [ok] 指标栏与落盘路径都在，来源如实标注")
 
     print("4) 正文真的渲染出来了（不是空白）")

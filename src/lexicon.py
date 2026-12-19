@@ -248,6 +248,46 @@ def exam_tag_counts(words: list[str], tags: dict[str, frozenset[str]]) -> dict[s
     return {key: sum(1 for w in seen if w in tags.get(key, frozenset())) for key in tags}
 
 
+# ---------- 词频排名：同样一份按需加载的索引 ----------
+
+FREQ_FILE = "freq.json"
+_FREQ_CACHE: dict[Path, dict[str, int] | None] = {}
+
+
+def freq_ranks(path: Path | None = None) -> dict[str, int] | None:
+    """词名（小写）→ 词频排名（越小越常用），没有这个文件就返回 None。
+
+    实测 58,185 个词里 56,954 个有排名（97.9%），比考试标签的 25.7% 覆盖好得多，
+    所以「这篇文章有多难」这件事，用词频当绝对刻度比用四六级标签靠得住。
+    """
+    from . import paths as _paths
+
+    target = path or (_paths.LEXICON_DIR / FREQ_FILE)
+    if target in _FREQ_CACHE:
+        return _FREQ_CACHE[target]
+    result: dict[str, int] | None = None
+    if target.exists():
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw = None
+        if isinstance(raw, dict):
+            words = raw.get("words")
+            if isinstance(words, dict):
+                built: dict[str, int] = {}
+                for word, rank in words.items():
+                    try:
+                        value = int(rank)
+                    except (TypeError, ValueError):
+                        continue
+                    if value > 0:
+                        built[str(word).strip().lower()] = value
+                if built:
+                    result = built
+    _FREQ_CACHE[target] = result
+    return result
+
+
 def load(path: Path | None = None, *, allow_nltk: bool = True) -> Lexicon:
     from . import paths as _paths
 

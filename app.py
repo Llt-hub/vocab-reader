@@ -870,29 +870,38 @@ def _lexicon() -> lexicon.Lexicon:
 
 # 这句话会被人截图拿去比，所以口径写死在 tooltip 里，而不是只写个百分比。
 DIFFICULTY_HELP = (
+    "「5000 词外」= 这篇有多少比例的 running word 落在最常用 5000 词（COCA 排名）之外："
+    "数字越小越好读。实测真跑的 11 篇在 7.9%–15.9%，仓库里故意写简单的示例是 3.0%–5.1%。\n\n"
+    "「四级词 / 六级词」是 ECDICT 的考试标签占比。词库 58,185 个词里 43,255 个（74.3%）没有考试标签，"
+    "所以这两个数只能当「至少有这么多」，没标的不代表不是该考试的词。\n\n"
+    "两个数不是一个东西：词频是绝对刻度（对谁都成立的难度），考试标签是解释层（对备考的人意味着什么）。\n\n"
     "分母是这篇的全部词，含 the / and 这类功能词——换个停用词表就换一个数，跨版本没法比，所以不做过滤。\n\n"
-    "词库 58,185 个词里 43,255 个（74.3%）没有考试标签，所以「四级词 28%」的正确读法是"
-    "「至少有 28% 是四级词」；没标的不代表不是该考试的词。\n\n"
     "纯本地计算：0 请求、0 花费，不进 prompt、不影响覆盖率，也不写进落盘记录。"
 )
 
 
 def _difficulty_line(text: str) -> None:
-    """正文下面那行「四级 / 六级 / 未收录各占多少」。
+    """正文下面那行「5000 词外 x% · 四级 y% · 六级 z%」。
 
     指标只用来评估，不回流生成（`04` §14.3）：这里只读正文，改不了正文。
-    标签索引或词典缺失时整行不出现，不显示「四六级 0%」这种吓人的假数。
+    标签与词频索引都缺失时整行不出现，不显示「0%」这种吓人的假数。
     """
     tags = lexicon.exam_tags()
-    if not tags:
+    ranks = lexicon.freq_ranks()
+    if not tags and not ranks:
         return
-    d = difficulty.profile(text.replace("**", ""), lex=_lexicon(), tags=tags)
+    d = difficulty.profile(text.replace("**", ""), lex=_lexicon(), tags=tags, ranks=ranks)
     if not d.tokens:
         return
-    bits = [f"四级词 {d.ratios['cet4']:.0%}", f"六级词 {d.ratios['cet6']:.0%}"]
-    if d.ratios["unknown"] >= 0.005:
-        bits.append(f"词库未收录 {d.ratios['unknown']:.0%}")
-    st.caption("难度：" + " · ".join(bits) + f"（分母 {d.tokens} 词）", help=DIFFICULTY_HELP)
+    bits: list[str] = []
+    if d.freq_available:
+        bits.append(f"5000词外 {d.hard_ratio:.0%}")
+    if d.tags_available:
+        bits.append(f"四级 {d.ratios['cet4']:.0%}")
+        bits.append(f"六级 {d.ratios['cet6']:.0%}")
+        if not d.freq_available and d.ratios["unknown"] >= 0.005:
+            bits.append(f"词库未收录 {d.ratios['unknown']:.0%}")
+    st.caption("难度：" + " · ".join(bits) + f"（{d.tokens}词）", help=DIFFICULTY_HELP)
 
 
 def _show_gloss(words: list[str]) -> None:
@@ -1172,8 +1181,9 @@ def main() -> None:
 
 **4. 看结果**
 - 正文里的目标词会高亮；上方有覆盖率，漏了哪个词会逐条列出来，不假装成功；
-- 覆盖率下面还有一行「难度：四级词 28% · 六级词 7%」——它算的是**这篇正文**的词，本地查表、不要钱；
-  词库里有 74% 的词没有考试标签，所以那个百分比只能当「至少这么多」，点行末的问号有完整口径；
+- 覆盖率下面还有一行「难度：5000词外 12% · 四级 24% · 六级 2%」——它算的是**这篇正文**的词，本地查表、不要钱；
+  「5000 词外」是绝对刻度（越小越好读，真跑的文章在 8%–16%），四六级那两个数是解释层（词库有 74% 的词没考试标签，
+  只能当「至少这么多」）；点行末的问号有完整口径；
 - 想要更准就开「更稳（开思考）」，慢一些（约 1 分钟，思考链写完才出正文）；词多先开「自动分篇」，比开思考更管用。
 """
             )

@@ -23,11 +23,14 @@
 - 比率只做**同口径比较**（同一套词库、同一套标签），不与其他产品/真题的分数直接对齐；
   `unknown_ratio` 是唯一可以跨文本看绝对量的那个（它问的是「这个词库里没有」）。
 - 平均句长只是把文本自带的信息写出来，**不作判据、不回流生成**（`04` §14.3）。
+- **词频是绝对刻度，考试标签只是解释层**（2026-12-19 加）。四六级标签只覆盖 25.7% 的词，
+  而词频排名覆盖 97.9%，所以「这篇有多难」用词频说；四六级占比用来解释「对备考的人意味着什么」。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from statistics import median
 
 from . import checker
 from . import lexicon as _lexicon
@@ -39,6 +42,29 @@ LEVEL_LABELS = {
     "untagged": "在词库但无考试标签",
     "unknown": "词库未收录（专名/错拼/超纲）",
 }
+
+# 词频分档用 COCA 排名（`data/lexicon/freq.json`，ECDICT 的 frq 列）。
+# 5000 这条线不是拍的：COCA 前 5000 词大致覆盖日常/报刊文本的九成以上词次，
+# 而四六级阅读的生词基本从 5000 往后开始。
+BANDS = ("top2000", "top5000", "top10000", "rare", "norank")
+BAND_LABELS = {
+    "top2000": "最常用 2000 词",
+    "top5000": "2001–5000",
+    "top10000": "5001–10000",
+    "rare": ">10000",
+    "norank": "无词频（词库未收录或没有排名）",
+}
+BAND_EDGES = (("top2000", 2000), ("top5000", 5000), ("top10000", 10000))
+
+
+def band_of(rank: int | None) -> str:
+    if not rank:
+        return "norank"
+    for name, edge in BAND_EDGES:
+        if rank <= edge:
+            return name
+    return "rare"
+
 
 
 @dataclass
@@ -55,6 +81,29 @@ class Difficulty:
     lexicon_available: bool = True
     tags_available: bool = True
     note: str = ""
+    # 词频维度（绝对刻度）：按 token 计数的分档、以及有排名的 token 的排名中位数
+    freq_counts: dict[str, int] = field(default_factory=lambda: {band: 0 for band in BANDS})
+    freq_ratios: dict[str, float] = field(default_factory=lambda: {band: 0.0 for band in BANDS})
+    freq_median_rank: float | None = None
+    freq_available: bool = False
+
+    @property
+    def easy_ratio(self) -> float:
+        """最常用 5000 词以内的 token 占比。没有词频索引时返回 0（不是「都不简单」）。"""
+        if not self.tokens or not self.freq_available:
+            return 0.0
+        return (self.freq_counts.get("top2000", 0) + self.freq_counts.get("top5000", 0)) / self.tokens
+
+    @property
+    def hard_ratio(self) -> float:
+        """5000 词以外的 token 占比——界面上报的就是这个（「读这篇，平均每 8 个词遇到 1 个 5000 词以外的词」）。
+
+        为什么报「外」不报「内」：真跑的文章在 7.9%–15.9% 之间（11 篇），示例 3.0%–4.7%；
+        报「内」是 84%–97%，区间被挤在右上角，看不出差别。报「外」这一条才横向可比。
+        """
+        if not self.tokens or not self.freq_available:
+            return 0.0
+        return 1.0 - self.easy_ratio
 
     def to_dict(self) -> dict:
         return {
@@ -70,6 +119,10 @@ class Difficulty:
             "lexicon_available": self.lexicon_available,
             "tags_available": self.tags_available,
             "note": self.note,
+            "freq_counts": dict(self.freq_counts),
+            "freq_ratios": {k: round(v, 4) for k, v in self.freq_ratios.items()},
+            "freq_median_rank": (round(self.freq_median_rank, 1) if self.freq_median_rank else None),
+            "freq_available": self.freq_available,
         }
 
     def one_line(self) -> str:
@@ -80,7 +133,10 @@ class Difficulty:
             f"{LEVEL_LABELS[key].split('（')[0]} {self.ratios[key]:.1%}"
             for key in ("cet4", "cet6", "untagged", "unknown")
         ]
-        return f"{self.tokens} 词 / {self.sentences} 句 · " + " · ".join(parts)
+        line = f"{self.tokens} 词 / {self.sentences} 句 · " + " · ".join(parts)
+        if self.freq_available:
+            line += f" · 5000词外 {self.hard_ratio:.1%}"
+        return line
 
 
 def classify_token(token: str, lex: _lexicon.Lexicon | None, tags: dict[str, frozenset[str]]) -> str:
@@ -98,23 +154,40 @@ def classify_token(token: str, lex: _lexicon.Lexicon | None, tags: dict[str, fro
     return "unknown"
 
 
+def token_rank(token: str, lex: _lexicon.Lexicon | None, ranks: dict[str, int] | None) -> int | None:
+    """一个 token 的词频排名。多形态取最常用那个（`abandoned` → `abandon`）。"""
+    if not ranks:
+        return None
+    best: int | None = None
+    for form in checker.forms_of(token, lex):
+        rank = ranks.get(form.lower())
+        if rank and (best is None or rank < best):
+            best = rank
+    return best
+
+
 def profile(
     text: str,
     *,
     lex: _lexicon.Lexicon | None = None,
     tags: dict[str, frozenset[str]] | None = None,
+    ranks: dict[str, int] | None = None,
     unknown_sample: int = 8,
 ) -> Difficulty:
     """算一篇的难度画像。
 
     `tags=None` 时按需加载 `data/lexicon/tags.json`；文件不存在就退化成
     「只有 `untagged` / `unknown` 两桶」，并在 `note` 里说明——不抛异常，
-    也不假装算出了四六级占比。
+    也不假装算出了四六级占比。`ranks` 同理（`freq.json`），缺了就只少一维，
+    词频维度标成 `freq_available=False`。
     """
     if tags is None:
         tags = _lexicon.exam_tags()
+    if ranks is None:
+        ranks = _lexicon.freq_ranks()
     # 空 dict 与「没有索引」等价：有对象没数据 ≠ 算出了 0%
     available = bool(tags)
+    freq_available = bool(ranks)
 
     tokens = checker.tokenize(text)
     sentences = checker.count_sentences(text)
@@ -145,6 +218,16 @@ def profile(
                 freq[key] = freq.get(key, 0) + 1
     sample = [word for word, _ in sorted(freq.items(), key=lambda kv: (-kv[1], kv[0]))[:unknown_sample]]
 
+    # 词频维度：分母同样是全部 token，没有排名的进 norank（不塞进 rare，否则等于把「不认识」当「很难」）
+    band_counts = {band: 0 for band in BANDS}
+    ranked: list[int] = []
+    for token in tokens:
+        rank = token_rank(token, lex, ranks)
+        band_counts[band_of(rank)] += 1
+        if rank:
+            ranked.append(rank)
+    band_ratios = {band: (band_counts[band] / total if total else 0.0) for band in BANDS}
+
     return Difficulty(
         tokens=total,
         unique_tokens=len({token.lower() for token in tokens}),
@@ -158,4 +241,8 @@ def profile(
         lexicon_available=bool(lex is not None and lex.available),
         tags_available=available,
         note=note,
+        freq_counts=band_counts,
+        freq_ratios=band_ratios,
+        freq_median_rank=(float(median(ranked)) if ranked else None),
+        freq_available=freq_available,
     )

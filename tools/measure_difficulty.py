@@ -66,6 +66,13 @@ def summarize(name: str, items: list[tuple[str, difficulty.Difficulty]], *, weig
         "avg_tokens": round(statistics.mean(d.tokens for _, d in items), 1),
         "avg_sentence_len": round(statistics.mean(d.avg_sentence_len for _, d in items), 2),
         "ratios": {key: round(value, 4) for key, value in ratios.items()},
+        "hard_ratio": (
+            round(1 - sum(d.freq_counts["top2000"] + d.freq_counts["top5000"] for _, d in items) / total, 4)
+            if weighted and total else
+            round(statistics.median(d.hard_ratio for _, d in items), 4)
+        ),
+        "median_rank": round(statistics.median(d.freq_median_rank for _, d in items if d.freq_median_rank), 1)
+        if any(d.freq_median_rank for _, d in items) else None,
         "unknown_top": [
             word
             for word, _ in sorted(
@@ -89,20 +96,23 @@ def main(argv: list[str] | None = None) -> int:
 
     lex = lexicon.load()
     tags = lexicon.exam_tags()
+    ranks = lexicon.freq_ranks()
     if tags is None:
         print("提示：没有 data/lexicon/tags.json，四六级占比算不出（先跑 tools/build_tags.py）", file=sys.stderr)
+    if ranks is None:
+        print("提示：没有 data/lexicon/freq.json，词频维度算不出（先跑 tools/build_freq.py）", file=sys.stderr)
 
     groups: list[tuple[str, list[tuple[str, difficulty.Difficulty]]]] = []
 
     ours = collect_records(args.records, include_demo=args.include_demo) if args.records.exists() else []
-    groups.append(("本项目生成（真实请求）", [(name, difficulty.profile(text, lex=lex, tags=tags)) for name, text in ours]))
+    groups.append(("本项目生成（真实请求）", [(name, difficulty.profile(text, lex=lex, tags=tags, ranks=ranks)) for name, text in ours]))
 
     for path in args.text_file:
         if not path.exists():
             print(f"跳过（不存在）：{path}", file=sys.stderr)
             continue
         text = path.read_text(encoding="utf-8")
-        groups.append((f"文本：{path.name}", [(path.stem, difficulty.profile(text, lex=lex, tags=tags))]))
+        groups.append((f"文本：{path.name}", [(path.stem, difficulty.profile(text, lex=lex, tags=tags, ranks=ranks))]))
 
     for name, items in groups:
         print(f"\n=== {name}：{len(items)} 篇 ===")
@@ -134,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"{block['name']}：{block['docs']} 篇，平均 {block['avg_tokens']} 词，平均句长 {block['avg_sentence_len']}"
             f" → 四级 {r['cet4']:.1%} / 六级 {r['cet6']:.1%} / 无标签 {r['untagged']:.1%} / 未收录 {r['unknown']:.1%}"
+            + (f" · 5000 词外 {block['hard_ratio']:.1%}" if block.get("hard_ratio") is not None else "")
         )
 
     if args.json:

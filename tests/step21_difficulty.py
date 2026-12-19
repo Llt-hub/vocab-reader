@@ -85,7 +85,30 @@ def main() -> int:
             d5 = difficulty.profile(text, lex=lex, tags=tags)
             assert d5.tokens == 0 and d5.ratios["unknown"] == 0.0
             assert d5.one_line() == "空文本"
+            assert d5.hard_ratio == 0.0, "空文本不该算出「5000 词外 100%」"
         print("  [ok] 空输入返回零值")
+
+        print("5b) 词频分档：绝对刻度，5000 词外的占比才是那个能横向比的数")
+        ranks = {"the": 5, "abandon": 5000, "ambiguous": 7000, "quixotic": 12000}
+        d6 = difficulty.profile(
+            "the the abandon ambiguous quixotic zzzz", lex=lex, tags=tags, ranks=ranks
+        )
+        assert d6.freq_available
+        assert d6.freq_counts == {"top2000": 2, "top5000": 1, "top10000": 1, "rare": 1, "norank": 1}, d6.freq_counts
+        assert abs(d6.hard_ratio - 3 / 6) < 1e-9, d6.hard_ratio
+        assert abs(d6.easy_ratio - 3 / 6) < 1e-9, d6.easy_ratio
+        assert d6.freq_median_rank == 5000, d6.freq_median_rank
+        # 屈折形取最常用的那个排名：abandoned 没排名、abandon 有 → 按 abandon 算
+        d7 = difficulty.profile("abandoned", lex=lex, tags=tags, ranks={"abandon": 3000})
+        assert d7.freq_counts["top5000"] == 1, d7.freq_counts
+        # 边界：2000 / 5000 / 10000 正好落档，不是掉到下一档
+        assert [difficulty.band_of(r) for r in (1999, 2000, 2001, 5000, 5001, 10000, 10001)] == [
+            "top2000", "top2000", "top5000", "top5000", "top10000", "top10000", "rare"
+        ]
+        # 没有词频索引：这一维标成算不出，而不是「全都很简单」
+        d8 = difficulty.profile("the abandon", lex=lex, tags=tags, ranks={})
+        assert not d8.freq_available and d8.hard_ratio == 0.0 and d8.freq_median_rank is None
+        print(f"  [ok] 分档 {d6.freq_counts}、5000 词外 {d6.hard_ratio:.0%}、中位排名 {d6.freq_median_rank:.0f}")
 
         print("6) 真数据冒烟（存在才跑）")
         real_tags = lexicon.exam_tags(ROOT / "data" / "lexicon" / "tags.json")
