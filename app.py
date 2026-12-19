@@ -1000,6 +1000,9 @@ STUDY_SIZE = "study_size"
 STUDY_REVEAL = "study_reveal"
 STUDY_AUTO = "study_auto"
 STUDY_AUTO_N = "study_auto_n"
+# 「我刚点了再来一批」的标记（V0.7.42）：不设它的话，重置后渲染时会立刻把上一批接回来，
+# 用户点「再来一批」等于没点。
+STUDY_SKIP_RESTORE = "study_skip_restore"
 STUDY_SIZE_RANGE = (6, 30)
 STUDY_SIZE_DEFAULT = 12
 STUDY_AUTO_RANGE = (8, 30)
@@ -1016,16 +1019,53 @@ def _study_books() -> dict[str, study.Wordbook]:
     return out
 
 
-def _study_start(pool: list[str], n: int) -> None:
-    """开一批：待学的优先（没学过 + 上次不认识），已认识的垫底。"""
+def _study_start(pool: list[str], n: int, book: str = "") -> None:
+    """开一批：待学的优先（没学过 + 上次不认识），已认识的垫底。
+
+    批次本身要落盘（V0.7.42）：事件流水只有「标了什么」，不足以在刷新后接上
+    「这一批本来是哪几个词、下一个是谁」。写失败不该让背词开始不了，所以吞掉异常。
+    """
     words = study.pick_batch(pool, n, summary=study.EventLog().summarize())
-    st.session_state[STUDY_BATCH] = {"id": study.new_batch_id(), "words": words, "index": 0}
+    batch_id = study.new_batch_id()
+    st.session_state[STUDY_BATCH] = {"id": batch_id, "words": words, "index": 0}
     st.session_state[STUDY_REVEAL] = False
+    st.session_state.pop(STUDY_SKIP_RESTORE, None)
+    try:
+        study.BatchLog().start(batch_id, words, book=book)
+    except (OSError, ValueError):
+        pass
+
+
+def _study_restore() -> dict | None:
+    """把上一次没背完的那批接回来（6 小时内有效）。
+
+    「第几个」是派生的，不另存：按词序走，遇到第一个没有事件的词就是当前这张卡。
+    恢复的批次标记 `restored`，不触发自动生成——刷新一下就被扣一次钱，比进度丢更难受。
+    """
+    row = study.BatchLog().latest()
+    if not row:
+        return None
+    words = [w for w in row.get("words") or [] if w]
+    if not words:
+        return None
+    done = set(study.EventLog().batch_words(str(row["batch_id"])))
+    index = 0
+    while index < len(words) and words[index] in done:
+        index += 1
+    return {
+        "id": str(row["batch_id"]),
+        "words": words,
+        "index": index,
+        "restored": True,
+        "started_at": row.get("started_at", ""),
+    }
 
 
 def _study_reset() -> None:
+    """「再来一批」：清掉当前批次，并且明确告诉下一次渲染「别把旧的接回来」。"""
     st.session_state.pop(STUDY_BATCH, None)
     st.session_state[STUDY_REVEAL] = False
+    st.session_state[STUDY_SKIP_RESTORE] = True
 
 
 def _study_reveal() -> None:
@@ -1149,6 +1189,12 @@ def _study_tab(
 
     log = study.EventLog()
     batch = st.session_state.get(STUDY_BATCH)
+    if not batch and not st.session_state.pop(STUDY_SKIP_RESTORE, False):
+        # 刷新 / 重开浏览器：6 小时内能把上一次那批接回来（V0.7.42）
+        batch = _study_restore()
+        if batch:
+            st.session_state[STUDY_BATCH] = batch
+            st.session_state[STUDY_REVEAL] = False
 
     # —— 还没开始：选词源、定数量、看价格 ——
     if not batch:
@@ -1189,7 +1235,7 @@ def _study_tab(
             use_container_width=True,
             disabled=not pool,
             on_click=_study_start,
-            args=(pool, n),
+            args=(pool, n, pick if pick in books else "pasted"),
         )
 
     # —— 一批进行中 ——
@@ -1199,7 +1245,13 @@ def _study_tab(
         if index < len(words):
             st.progress(index / len(words), text=f"第 {index + 1} / {len(words)} 个")
             _study_card(words[index])
-            st.caption("这一批的进度只在这个页面里；刷新或关掉页面，这批就重新算。")
+            if batch.get("restored"):
+                st.caption(
+                    "接着上次那一批：刷新、关掉再回来都回到这一张（6 小时内有效）。"
+                    "没有账号体系，所以进度不跨设备、站点重启会清空。"
+                )
+            else:
+                st.caption("这一批记在站点本地：刷新会接着上一张继续，6 小时内有效。")
         else:
             rows = [r for r in log.read_all() if r.get("batch_id") == batch["id"]]
             unknown_words = [r["word_id"] for r in rows if r["result"] == "unknown"]
@@ -1245,6 +1297,7 @@ def _study_tab(
             auto_now = (
                 bool(st.session_state.get(STUDY_AUTO))
                 and not batch.get("generated")
+                and not batch.get("restored")
                 and bool(take)
             )
 

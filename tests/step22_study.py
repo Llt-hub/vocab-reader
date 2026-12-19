@@ -157,6 +157,38 @@ def main() -> int:
         print(f"  [ok] 两轮去重后 4 个、标认识立刻出池、limit 取最久没碰的、坏行不影响")
 
     print("9) EventLog：非法输入当场报错，不做静默容错")
+
+    print("8c) BatchLog：批次计划落盘、latest 取最近一批、超 6 小时不续")
+    with tempfile.TemporaryDirectory() as tmp:
+        slog = study.BatchLog(Path(tmp) / "study" / "batches.jsonl")
+        assert slog.read_all() == [] and slog.latest() is None, "没有批次时返回 None"
+        now = datetime(2026, 12, 19, 10, 0, 0).astimezone()
+        slog.start("b1", ["Abandon", "coherent ", ""], book="cet4", ts=now)
+        row = slog.latest(now=now)
+        assert row and row["batch_id"] == "b1" and row["words"] == ["abandon", "coherent"], row
+        assert row["book"] == "cet4" and row["started_at"].startswith("2026-12-19T10:00")
+        # 6 小时内还能续，超过就不续
+        assert slog.latest(now=now.replace(hour=15, minute=59)) is not None
+        assert slog.latest(now=now.replace(hour=16, minute=1)) is None, "超过 6 小时必须当作没有"
+        # 第二批覆盖第一批：永远只续最近那一批
+        slog.start("b2", ["naive"], ts=now.replace(hour=11))
+        assert slog.latest(now=now.replace(hour=12))["batch_id"] == "b2"
+        # 空批次拒绝、坏行跳过、时间戳读不出当作过期
+        try:
+            slog.start("b3", ["  "])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("空批次应当拒绝")
+        with slog.path.open("a", encoding="utf-8") as handle:
+            handle.write("{坏行\n")
+        assert slog.latest(now=now.replace(hour=12))["batch_id"] == "b2", "坏行不该影响取最近一批"
+        bad = Path(tmp) / "bad.jsonl"
+        bad.write_text('{"batch_id": "b9", "words": ["x"], "started_at": "昨天"}\n', encoding="utf-8")
+        assert study.BatchLog(bad).latest(now=now) is None, "时间戳解析不了就当作过期"
+        print("  [ok] 落盘归一、latest 只取最近、6 小时边界、空批次拒绝、坏行与坏时间戳都安全降级")
+
+    print("9) EventLog：非法输入当场报错，不做静默容错")
     with tempfile.TemporaryDirectory() as tmp:
         log = study.EventLog(Path(tmp) / "events.jsonl")
         for bad_args in ({"word": "  ", "result": "known"}, {"word": "a", "result": "maybe"}):
