@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -106,6 +107,53 @@ def sniff_mime(data: bytes) -> str:
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return ""
+
+
+def shrink_to_fit(data: bytes, limit: int = MAX_IMAGE_BYTES) -> tuple[bytes, str]:
+    """超过上限的图按比例缩到能送进去，返回 (图, 一句说明)。
+
+    owner 的规则是「上传不设卡、只提示」：门开到 66 MB（`server.maxUploadSize`），
+    但模型这一侧吃不下几十 MB 的图（token 按分辨率算，一张 700 万像素的原图能烧掉
+    好几毛）。所以在这里做一件很小的事——**只在超限时**等比缩，缩到塞得进 6 MB 就停。
+    正常截图（100–800 KB）一个字节都不动。
+
+    没有 Pillow 就原样返回：Pillow 是 streamlit 的依赖，不是本项目的依赖
+    （`requirements.txt` 仍然 0 直接依赖），拿不到时交给 `read_text()` 的硬闸说话。
+    """
+    if len(data) <= limit:
+        return data, ""
+    try:
+        from PIL import Image
+    except Exception:  # pragma: no cover - 没装 Pillow 的环境
+        return data, ""
+
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        img = img.convert("RGB")
+    except Exception:
+        return data, ""
+
+    out = data
+    for _ in range(8):
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=88, optimize=True)
+        out = buf.getvalue()
+        if len(out) <= limit:
+            break
+        width, height = img.size
+        if max(width, height) <= 320:  # 再缩就认不出字了，别缩了
+            break
+        img = img.resize((max(1, int(width * 0.8)), max(1, int(height * 0.8))), Image.LANCZOS)
+
+    note = (
+        f"原图 {len(data) / 1024 / 1024:.1f} MB，超过读图能吃的 "
+        f"{limit / 1024 / 1024:.0f} MB，已等比缩成 {len(out) / 1024 / 1024:.1f} MB 再读"
+        "（字会略糊一点，认错的字母可以自己改）"
+    )
+    if len(out) > limit:
+        note += "；缩不下来了，最好裁成只有词表那一块"
+    return out, note
 
 
 def ocr_backend(cfg: config.LLMConfig) -> OpenAICompatBackend:
