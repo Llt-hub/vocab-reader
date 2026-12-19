@@ -1291,21 +1291,32 @@ def main() -> None:
                     # 这一步只「认字」，不知道哪个是你今天要背的：形近词（site）、派生词
                     # （administration / guidance）、括号里的英文注释（pattern）都会被读出来。
                     # 实测一张手写笔记 18 个词里有 6 个不是目标词，所以让人点掉，而不是替他猜。
+                    # 另外实测潦草时会「换一个字母」（zest→zeal、horizon→harden），
+                    # 所以「词」这一列是可编辑的：认错了就地改，不用先去下面改。
                     st.caption(
-                        "点掉不是你要背的再填。形近词、派生词、括号里的英文注释都会被读出来——"
+                        "点掉不是你要背的；认错一个字母也可以直接改（实测潦草时会把 "
+                        "zest 读成 zeal）。形近词、派生词、括号里的英文注释都会被读出来——"
                         "机器只认得字，哪个词属于今天的词表只有你知道。"
-                        "识别由视觉模型完成，不保证 100% 准确（字越潦草越容易看错一个字母），"
-                        "填进去之前扫一眼。"
+                        "识别由视觉模型完成，不保证 100% 准确，填进去之前扫一眼。"
                     )
-                    if st.session_state.get(OCR_DIGEST) == digest and OCR_PICK not in st.session_state:
-                        st.session_state[OCR_PICK] = list(got.words)
-                    chosen = st.pills(
-                        "这些是读出来的词",
-                        options=got.words,
-                        selection_mode="multi",
+                    table = st.data_editor(
+                        [{"要": True, "词": w} for w in got.words],
+                        column_config={
+                            "要": st.column_config.CheckboxColumn("要", width="small"),
+                            "词": st.column_config.TextColumn("词（认错了直接改）", width="medium"),
+                        },
+                        hide_index=True,
+                        use_container_width=True,
                         key=OCR_PICK,
-                        label_visibility="collapsed",
-                    ) or []
+                    )
+                    rows = table.to_dict("records") if hasattr(table, "to_dict") else table
+                    chosen: list[str] = []
+                    for row in rows:
+                        if not row.get("要"):
+                            continue
+                        word = str(row.get("词") or "").strip()
+                        if word and word.lower() not in {w.lower() for w in chosen}:
+                            chosen.append(word)
                     st.button(
                         f"把选中的 {len(chosen)} 个词填进上面的框" if chosen else "先勾几个词",
                         on_click=_fill_words,
