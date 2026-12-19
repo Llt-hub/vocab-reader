@@ -19,6 +19,11 @@ DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_NETWORK_RETRIES = 2
 BACKOFF_BASE = 1.0
 
+# 开思考时单次请求要留够时间：实测 17 词一篇输出 5693 token（大半是思考链）、耗时 56 秒，
+# 60 秒的默认值刚好卡在边界上，长一点就必超时（06 §2.49 第一次跑就是这么挂的 E_TIMEOUT）。
+# 8192 上限、按 100 token/s 的实测吞吐估，最坏约 80 秒，180 秒留了两倍余量。
+THINK_TIMEOUT = 180.0
+
 RoundCallback = Callable[[int, str], None]
 
 
