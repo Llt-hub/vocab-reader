@@ -268,6 +268,9 @@ def run(
             # 示例文本是固定的，重试只会重复同一段话，还会让人误以为模型在努力。
             # 覆盖率在 demo 下必然偏低（文本与词表无关），一次就够，告诉用户别当真。
             max_attempts = 1
+        # 开思考时把单次等待预算抬高：思考链算在输出里，60 秒不够（06 §2.49 实测 56 秒才回）。
+        thinking = cfg.reasoning_effort != "none"
+        gen_timeout = max(cfg.timeout, retry.THINK_TIMEOUT) if thinking else cfg.timeout
         groups = chunks.split_words(words, chunk_size or 0)
         outcomes = []
         for index, group in enumerate(groups, 1):
@@ -279,6 +282,7 @@ def run(
                     params,
                     backend,
                     max_attempts=max_attempts,
+                    timeout=gen_timeout,
                     on_delta=on_delta if live else None,
                     on_round=on_round if live else None,
                 )
