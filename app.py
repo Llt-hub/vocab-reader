@@ -1294,6 +1294,8 @@ def main() -> None:
                     st.caption(
                         "点掉不是你要背的再填。形近词、派生词、括号里的英文注释都会被读出来——"
                         "机器只认得字，哪个词属于今天的词表只有你知道。"
+                        "识别由视觉模型完成，不保证 100% 准确（字越潦草越容易看错一个字母），"
+                        "填进去之前扫一眼。"
                     )
                     if st.session_state.get(OCR_DIGEST) == digest and OCR_PICK not in st.session_state:
                         st.session_state[OCR_PICK] = list(got.words)
