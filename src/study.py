@@ -171,17 +171,23 @@ class EventLog:
         *,
         result: str,
         context: str = DEFAULT_CONTEXT,
-        ts: datetime | None = None,
+        ts: datetime | str | None = None,
     ) -> dict:
         key = normalize_token(word)
         if not key:
             raise ValueError("空词不能记事件")
         if result not in RESULTS:
             raise ValueError(f"result 只能是 {'/'.join(RESULTS)}，收到 {result!r}")
+        # ts 允许直接给 ISO 字符串：从浏览器备份回灌时，事件的时间戳本来就是原样存的
+        # （V0.7.43），没必要先解析成 datetime 再格式化回去。
+        if isinstance(ts, str) and ts.strip():
+            stamp = ts.strip()
+        else:
+            stamp = (ts or datetime.now()).astimezone().isoformat(timespec="seconds")
         row = {
             "word_id": key,
             "batch_id": str(batch_id),
-            "event_ts": (ts or datetime.now()).astimezone().isoformat(timespec="seconds"),
+            "event_ts": stamp,
             "result": result,
             "context": context or DEFAULT_CONTEXT,
         }
@@ -276,15 +282,19 @@ class BatchLog:
         words: list[str] | tuple[str, ...],
         *,
         book: str = "",
-        ts: datetime | None = None,
+        ts: datetime | str | None = None,
     ) -> dict:
         cleaned = [normalize_token(w) for w in words]
         cleaned = [w for w in cleaned if w]
         if not cleaned:
             raise ValueError("空批次不能落盘")
+        if isinstance(ts, str) and ts.strip():
+            started = ts.strip()
+        else:
+            started = (ts or datetime.now()).astimezone().isoformat(timespec="seconds")
         row = {
             "batch_id": str(batch_id),
-            "started_at": (ts or datetime.now()).astimezone().isoformat(timespec="seconds"),
+            "started_at": started,
             "book": book,
             "words": cleaned,
         }

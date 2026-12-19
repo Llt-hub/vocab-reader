@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -24,8 +25,8 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import (chunks, cli, candidates, config, difficulty, highlight, hosted, importer, lexicon,
-                 ocr, paths, pricing, records, study, translate)
+from src import (browser_store, chunks, cli, candidates, config, difficulty, highlight, hosted, importer,
+                 lexicon, ocr, paths, pricing, records, study, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -1003,6 +1004,14 @@ STUDY_AUTO_N = "study_auto_n"
 # 「我刚点了再来一批」的标记（V0.7.42）：不设它的话，重置后渲染时会立刻把上一批接回来，
 # 用户点「再来一批」等于没点。
 STUDY_SKIP_RESTORE = "study_skip_restore"
+
+# 浏览器备份（V0.7.43）：进度镜像到用户自己的 localStorage，容器被重建也能救回来。
+# 服务端文件按 6 小时续，备份放宽到 24 小时——「第二天回来还在」正是要它的理由，
+# 但也不能让人一周后打开还停在老半批上。
+LS_KEY = "vocab-reader.state"
+BROWSER_TTL_HOURS = 24
+LS_READ_KEY = "ls_read_state"
+LS_DIRTY = "ls_dirty"
 STUDY_SIZE_RANGE = (6, 30)
 STUDY_SIZE_DEFAULT = 12
 STUDY_AUTO_RANGE = (8, 30)
@@ -1027,22 +1036,30 @@ def _study_start(pool: list[str], n: int, book: str = "") -> None:
     """
     words = study.pick_batch(pool, n, summary=study.EventLog().summarize())
     batch_id = study.new_batch_id()
-    st.session_state[STUDY_BATCH] = {"id": batch_id, "words": words, "index": 0}
+    started_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    st.session_state[STUDY_BATCH] = {
+        "id": batch_id,
+        "words": words,
+        "index": 0,
+        "started_at": started_at,
+        "book": book,
+    }
     st.session_state[STUDY_REVEAL] = False
     st.session_state.pop(STUDY_SKIP_RESTORE, None)
     try:
-        study.BatchLog().start(batch_id, words, book=book)
+        study.BatchLog().start(batch_id, words, book=book, ts=started_at)
     except (OSError, ValueError):
         pass
+    st.session_state[LS_DIRTY] = True  # 交给渲染时的统一写入，回调里不渲染组件
 
 
-def _study_restore() -> dict | None:
-    """把上一次没背完的那批接回来（6 小时内有效）。
+def _study_restore(ttl_hours: float = study.BATCH_TTL_HOURS) -> dict | None:
+    """把上一次没背完的那批接回来（默认 6 小时内有效）。
 
     「第几个」是派生的，不另存：按词序走，遇到第一个没有事件的词就是当前这张卡。
     恢复的批次标记 `restored`，不触发自动生成——刷新一下就被扣一次钱，比进度丢更难受。
     """
-    row = study.BatchLog().latest()
+    row = study.BatchLog().latest(ttl_hours=ttl_hours)
     if not row:
         return None
     words = [w for w in row.get("words") or [] if w]
@@ -1061,11 +1078,108 @@ def _study_restore() -> dict | None:
     }
 
 
+def _ls_read() -> dict | None:
+    """读浏览器备份。组件首次渲染拿不到值（要等一轮 rerun），所以只缓存「拿到了」的结果。
+
+    表达式写成 `getItem(...) || ''`：空串代表「确定没有备份」，None 代表「还没回」。
+    两者混在一起会导致每轮都去问一次浏览器。
+    """
+    if LS_READ_KEY in st.session_state:
+        return st.session_state[LS_READ_KEY]
+    try:
+        from streamlit_js_eval import streamlit_js_eval
+
+        raw = streamlit_js_eval(
+            js_expressions=f"localStorage.getItem('{LS_KEY}') || ''",
+            key="vr-ls-read",
+        )
+    except Exception:  # 没装组件、前端报错、隐私模式禁了存储
+        raw = ""
+    if raw is None:
+        return None
+    state = browser_store.loads(raw) if isinstance(raw, str) and raw else None
+    st.session_state[LS_READ_KEY] = state
+    return state
+
+
+def _ls_write(batch: dict | None, index: int) -> None:
+    """把「全量事件 + 当前批次」镜像到浏览器。写完记一份指纹，内容没变就不再写。"""
+    try:
+        rows = study.EventLog().read_all()
+        payload = browser_store.dumps(batch=batch, index=index, events=rows)
+    except Exception:
+        return
+    if st.session_state.get("ls_written") == payload:
+        return
+    try:
+        from streamlit_js_eval import streamlit_js_eval
+
+        # 返回常量 1：值不变就不会触发额外 rerun，写操作不该让页面再跑一遍。
+        streamlit_js_eval(
+            js_expressions=f"localStorage.setItem('{LS_KEY}', {json.dumps(payload)}), 1",
+            key="vr-ls-write",
+        )
+    except Exception:
+        return
+    st.session_state["ls_written"] = payload
+
+
+def _age_hours(stamp: str) -> float | None:
+    """一个 ISO 时间戳距今多少小时；解析不了返回 None（当作很老）。"""
+    try:
+        started = datetime.fromisoformat(str(stamp))
+    except (TypeError, ValueError):
+        return None
+    if started.tzinfo is None:
+        started = started.astimezone()
+    return (datetime.now().astimezone() - started).total_seconds() / 3600
+
+
+def _study_recover() -> dict | None:
+    """先看服务端；服务端被清空（容器重建）就用浏览器备份救一次，并回灌到文件里。
+
+    回灌的意义：救回来之后，后面所有逻辑（累计生词、下一批优先出难词）都能照旧读文件，
+    不必到处加「浏览器里还有一份」的分支。
+    """
+    batch = _study_restore()
+    if batch:
+        return batch
+
+    state = _ls_read()
+    if not state:
+        return None
+    row = browser_store.batch_row(state)
+    if not row:
+        return None
+    age = _age_hours(row.get("started_at", ""))
+    if age is None or age > BROWSER_TTL_HOURS:
+        return None
+
+    try:
+        log = study.EventLog()
+        have = {r.get("batch_id") for r in log.read_all()}
+        if row["batch_id"] not in have:
+            for event in browser_store.event_rows(state):
+                log.append(
+                    event["word_id"],
+                    row["batch_id"],
+                    result=event["result"],
+                    ts=event["event_ts"] or None,
+                )
+        study.BatchLog().start(
+            row["batch_id"], row["words"], book=row.get("book", ""), ts=row.get("started_at") or None
+        )
+    except (OSError, ValueError):
+        return None
+    return _study_restore(ttl_hours=BROWSER_TTL_HOURS)
+
+
 def _study_reset() -> None:
     """「再来一批」：清掉当前批次，并且明确告诉下一次渲染「别把旧的接回来」。"""
     st.session_state.pop(STUDY_BATCH, None)
     st.session_state[STUDY_REVEAL] = False
     st.session_state[STUDY_SKIP_RESTORE] = True
+    st.session_state[LS_DIRTY] = True  # 备份里也把当前批次置空，否则重开又接回来
 
 
 def _study_reveal() -> None:
@@ -1081,6 +1195,7 @@ def _study_mark(result: str) -> None:
     study.EventLog().append(word, batch["id"], result=result)
     batch["index"] += 1
     st.session_state[STUDY_REVEAL] = False
+    st.session_state[LS_DIRTY] = True  # 交回渲染时统一写浏览器；回调里不渲染组件
 
 
 def _study_today() -> tuple[int, int, int]:
@@ -1190,8 +1305,8 @@ def _study_tab(
     log = study.EventLog()
     batch = st.session_state.get(STUDY_BATCH)
     if not batch and not st.session_state.pop(STUDY_SKIP_RESTORE, False):
-        # 刷新 / 重开浏览器：6 小时内能把上一次那批接回来（V0.7.42）
-        batch = _study_restore()
+        # 刷新 / 重开浏览器：先看服务端那 6 小时，再退到浏览器备份的 24 小时（V0.7.43）
+        batch = _study_recover()
         if batch:
             st.session_state[STUDY_BATCH] = batch
             st.session_state[STUDY_REVEAL] = False
@@ -1247,11 +1362,13 @@ def _study_tab(
             _study_card(words[index])
             if batch.get("restored"):
                 st.caption(
-                    "接着上次那一批：刷新、关掉再回来都回到这一张（6 小时内有效）。"
-                    "没有账号体系，所以进度不跨设备、站点重启会清空。"
+                    "接着上次那一批：刷新、关掉再回来都回到这一张（备份在你浏览器里，24 小时内有效）。"
+                    "换台设备接不上；清理浏览器数据会丢。"
                 )
             else:
-                st.caption("这一批记在站点本地：刷新会接着上一张继续，6 小时内有效。")
+                st.caption(
+                    "这一批记在你浏览器里：刷新、关掉再打开都能接着上一张，24 小时内有效。"
+                )
         else:
             rows = [r for r in log.read_all() if r.get("batch_id") == batch["id"]]
             unknown_words = [r["word_id"] for r in rows if r["result"] == "unknown"]
@@ -1361,6 +1478,15 @@ def _study_tab(
         else:
             parts.append(f"今天已生成 {hosted.used(visitor)} 篇（当前不限次）")
     st.caption("💰 " + "；".join(parts) + "。生成一次就是一次真请求，按 token 计费。")
+
+    # —— 浏览器备份（V0.7.43）——
+    # 只在状态变过时写一次（开批 / 标一个 / 再来一批），内容没变就不重复写。
+    # 必须放在渲染里而不是按钮回调里：回调里只能改 session_state，不能渲染组件。
+    if st.session_state.pop(LS_DIRTY, False):
+        # 不能直接用上面那个局部 batch：点「开始这一批」后回调改的是 session_state，
+        # 这一轮渲染里的 batch 还是改之前的 None。
+        latest = st.session_state.get(STUDY_BATCH)
+        _ls_write(latest, int(latest.get("index", 0)) if latest else 0)
 
 
 # ---------- 页面 ----------
