@@ -24,8 +24,8 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import (chunks, cli, candidates, config, highlight, hosted, importer, lexicon, ocr, paths,
-                 pricing, records, translate)
+from src import (chunks, cli, candidates, config, difficulty, highlight, hosted, importer, lexicon,
+                 ocr, paths, pricing, records, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -746,6 +746,10 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
                 f"{mark} 第 {part['index']} 篇：{len(part['words'])} 词，"
                 f"覆盖 {part['coverage']:.0%}（{part_hit}/{len(part['words'])}），缺失：{missed}"
             )
+    # 难度放在覆盖率下面：两个数一起看才有意义——覆盖 100% 但词汇全在四级以内，
+    # 说明词进去了、难度没上去（04 §14.4）。
+    _difficulty_line(record.article)
+
     if record.missed:
         st.warning(
             "这几词补了 "
@@ -846,6 +850,8 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
         "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：整篇约 0.003 元、单段约 0.001 元，"
         "花的是本站的 key，不是你的额度。"
     )
+    # 示例也报难度：第一次来的人先看见「它真的会数」，而不是听它自我介绍。
+    _difficulty_line(DEMO_ARTICLE)
     st.info("上面填你的词表 → 点「生成文章」，就有一篇属于你的短文。")
 
 
@@ -858,6 +864,35 @@ def _lexicon() -> lexicon.Lexicon:
     默认路径会去找 nltk 的 wordnet 数据（多 0.46 秒），这里用不上。
     """
     return lexicon.load(allow_nltk=False)
+
+
+# ---------- 难度画像：本地查表，0 请求 0 花费 ----------
+
+# 这句话会被人截图拿去比，所以口径写死在 tooltip 里，而不是只写个百分比。
+DIFFICULTY_HELP = (
+    "分母是这篇的全部词，含 the / and 这类功能词——换个停用词表就换一个数，跨版本没法比，所以不做过滤。\n\n"
+    "词库 58,185 个词里 43,255 个（74.3%）没有考试标签，所以「四级词 28%」的正确读法是"
+    "「至少有 28% 是四级词」；没标的不代表不是该考试的词。\n\n"
+    "纯本地计算：0 请求、0 花费，不进 prompt、不影响覆盖率，也不写进落盘记录。"
+)
+
+
+def _difficulty_line(text: str) -> None:
+    """正文下面那行「四级 / 六级 / 未收录各占多少」。
+
+    指标只用来评估，不回流生成（`04` §14.3）：这里只读正文，改不了正文。
+    标签索引或词典缺失时整行不出现，不显示「四六级 0%」这种吓人的假数。
+    """
+    tags = lexicon.exam_tags()
+    if not tags:
+        return
+    d = difficulty.profile(text.replace("**", ""), lex=_lexicon(), tags=tags)
+    if not d.tokens:
+        return
+    bits = [f"四级词 {d.ratios['cet4']:.0%}", f"六级词 {d.ratios['cet6']:.0%}"]
+    if d.ratios["unknown"] >= 0.005:
+        bits.append(f"词库未收录 {d.ratios['unknown']:.0%}")
+    st.caption("难度：" + " · ".join(bits) + f"（分母 {d.tokens} 词）", help=DIFFICULTY_HELP)
 
 
 def _show_gloss(words: list[str]) -> None:
@@ -1137,6 +1172,8 @@ def main() -> None:
 
 **4. 看结果**
 - 正文里的目标词会高亮；上方有覆盖率，漏了哪个词会逐条列出来，不假装成功；
+- 覆盖率下面还有一行「难度：四级词 28% · 六级词 7%」——它算的是**这篇正文**的词，本地查表、不要钱；
+  词库里有 74% 的词没有考试标签，所以那个百分比只能当「至少这么多」，点行末的问号有完整口径；
 - 想要更准就开「更稳（开思考）」，慢一些（约 1 分钟，思考链写完才出正文）；词多先开「自动分篇」，比开思考更管用。
 """
             )
