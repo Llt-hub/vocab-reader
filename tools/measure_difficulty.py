@@ -29,7 +29,12 @@ from src import checker, difficulty, lexicon, records  # noqa: E402
 
 
 def collect_records(folder: Path, *, include_demo: bool) -> list[tuple[str, str]]:
-    """从 data/records 里取正文。默认跳过离线示例（它们不是模型写的，进了基线就是脏数据）。"""
+    """从 data/records 里取正文。默认跳过离线示例（它们不是模型写的，进了基线就是脏数据）。
+
+    用 `records.article()` 而不是 `body()`：body 会把「- 词表：tentative, cite, site…」也留下，
+    那批目标词本身就是「5000 词外」的分子，混进分母把 11 篇的均值从 8.6% 抬到 11.4%
+    （2026-12-19 发现，见 `docs/06` §2.55）。同一篇在结果页与基线表里必须是一个数。
+    """
     out: list[tuple[str, str]] = []
     for path in sorted(folder.glob("*.md")):
         text = path.read_text(encoding="utf-8")
@@ -39,7 +44,7 @@ def collect_records(folder: Path, *, include_demo: bool) -> list[tuple[str, str]
         head = text.split("## 正文", 1)[0]
         if not include_demo and "离线示例" in head:
             continue
-        body = records.body(text)
+        body = records.article(text)
         if body.strip():
             out.append((path.stem, body))
     return out
