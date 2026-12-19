@@ -143,6 +143,29 @@ D sort v. 分类，整理，分类处理
     assert r.words == ["guild", "vice", "code", "collect", "affair", "plot", "sort"], r.words
     print(f"   7 个词全提出来：{', '.join(r.words)}（注释那行的词组被挡掉）")
 
+    print("9) 超限的图先等比缩小，正常图一个字节都不动")
+    small = PNG
+    same, note = ocr.shrink_to_fit(small)
+    assert same == small and note == "", "正常图不该被重编码"
+    # 用很小的 limit 模拟「超过 6 MB」：真造一张 7 MB 的图太慢，判据一样
+    try:
+        import io
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (900, 700), "white").save(buf, format="PNG")
+        picture = buf.getvalue()
+    except Exception:
+        picture = b""
+    if picture:
+        squeezed, note = ocr.shrink_to_fit(picture, limit=len(picture) // 2)
+        assert note and "缩" in note, note
+        assert len(squeezed) <= len(picture) // 2, (len(squeezed), len(picture))
+        print(f"   {len(picture)/1024:.0f} KB → {len(squeezed)/1024:.0f} KB，说明：{note[:40]}…")
+    else:
+        print("   没有 Pillow，跳过（线上 Pillow 是 streamlit 的依赖，一定有）")
+
     print("\n全部通过")
 
 

@@ -287,9 +287,10 @@ WHOLE_NOTE = "translation_whole_note"
 
 # 读图的结果挂在会话里，键控的是「这张图的指纹」：同一张图只读一次。
 # 不加这道闸的话，上传一次图之后每次 rerun（哪怕只是拖一下滑条）都会再花一次钱。
-OCR_DIGEST = "shot_digest"
-OCR_RESULT = "shot_result"
-# 勾选确认的选中项。换一张图要清掉，否则上一张图的词会留在里面
+# V0.7.24 起支持一次传多张：`OCR_ITEMS` 是 {指纹: ImageRead}，多张图各读各的、互不覆盖。
+OCR_ITEMS = "shot_items"
+OCR_NOTES = "shot_notes"
+# 勾选确认的选中项。换一批图要清掉，否则上一批的词会留在里面
 OCR_PICK = "shot_pick"
 
 
@@ -1235,6 +1236,33 @@ def main() -> None:
         )
         st.caption("释义是本地词典查表，0 请求、0 花费；停留时长只是别让你一直盯着它。")
 
+        st.divider()
+        with st.expander("使用手册（点开看）", expanded=False):
+            st.markdown(
+                """
+**1. 给词**
+- 直接往「要用的词」里粘笔记就行：序号、音标、词性、中文释义、括号都会被忽略。
+- 只认**单个单词**；词组（`listen to`、`look at`）和纯中文会被丢掉，丢掉多少会列在下面。
+
+**2. 图里的词（截图 / 拍照）**
+- 一次可以**传多张**，也可以分几次传：读出来的词会并成一份，让你删行、改字母。
+- 点按钮是**加进**上面的框，不是覆盖——先贴一半、再拿笔记补齐，两边的词会待在一起，重复的自动跳过。
+- 上传门是 66 MB；但读图只吃 6 MB 以内，超了会先自动等比缩小（字会略糊，认错的字母自己改）。
+- 多张会**一张一张读**（每张 1–5 秒），某一张失败不影响其它张。
+- **识别由视觉模型完成，不保证 100%**：字越潦草越容易看错一个字母（`zest` 读成 `zeal`），填进去之前扫一眼。
+- 同一张图只读一次，不会重复扣钱。
+
+**3. 花多少**
+- 读一张图 0.001–0.003 元（按图片分辨率算，多张各算各的）；
+- 生成一篇约 0.008 元（词多会自动分篇，按篇累加）；
+- 翻译是真请求：整篇约 0.003 元、单段约 0.001 元。示例文章本身不要钱。
+
+**4. 看结果**
+- 正文里的目标词会高亮；上方有覆盖率，漏了哪个词会逐条列出来，不假装成功；
+- 想要更准就开「更稳（开思考）」，慢一些；词多先开「自动分篇」，比开思考更管用。
+"""
+            )
+
     tab_write, tab_history = st.tabs(["生成", "历史"])
 
     with tab_write:
@@ -1251,104 +1279,179 @@ def main() -> None:
             # 回调在脚本重跑之前执行，这时给带 key 的控件赋值是安全的
             st.session_state["words"] = SAMPLE
 
-        def _fill_words(text: str) -> None:
-            st.session_state["words"] = text
+        def _append_words(text: str) -> None:
+            """把识别到的词**接在**粘贴框已有内容后面。
+
+            owner 提的 bug：原来这里是 `words = text`，一点就把已经贴的词全覆盖了——
+            他真实的用法是「先贴一半，再拿笔记上的另一半补齐」，覆盖等于只能用一半。
+            现在：已有的词原样保留，只往后追加没出现过的（大小写不敏感，跳过重复）。
+            """
+            existing = st.session_state.get("words", "") or ""
+            try:
+                have = {w.lower() for w in importer.parse_pasted(existing)[0]}
+            except Exception:  # 粘贴框里有奇怪内容也照样能追加
+                have = set()
+            add: list[str] = []
+            for line in text.splitlines():
+                word = line.strip()
+                if not word or word.lower() in have or word.lower() in {a.lower() for a in add}:
+                    continue
+                add.append(word)
+            if not add:
+                return
+            kept = existing.rstrip("\n")
+            st.session_state["words"] = (
+                f"{kept}\n" + "\n".join(add) if kept.strip() else "\n".join(add)
+            )
 
         # 截图入口：背单词的人手里是纸质书、是背词 App 的屏幕，不是一段能复制的文本。
         # 只负责「读出来、摆给你看、你点头才填进去」——绝不自动覆盖你已经贴了的东西。
-        # 这一块会花钱，所以「花多少」「只能认单词」必须写在图上传之前（owner 反馈：
-        # 提示放在识别结果后面等于事后才说；而且分会让人现算一遍，一律按元写）。
+        # 两段分开写：一段说「认什么」，一段说「花多少」（owner：挤成一段读起来像一坨）。
         st.caption(
             "只认单个单词：整句、词组（`listen to` / `look at`）、纯中文和页码都会跳过，"
-            "一条一条的单词表最合适。传图就调一次视觉模型，**按图的分辨率计费**，"
-            "实测一张手机照片 0.001–0.003 元；同一张图只读一次，不会重复扣。"
+            "一条一条的单词表最合适。**一次可以传多张**，读出来的词会并成一份给你确认。"
         )
-        shot = st.file_uploader(
-            "或者传一张截图 / 拍一张",
+        st.caption(
+            "💰 传图就调一次视觉模型，**按图的分辨率计费**：一张手机照片 0.001–0.003 元，"
+            "多张各算各的；同一张图只读一次，不会重复扣。"
+        )
+        shots = st.file_uploader(
+            "或者传截图 / 拍照（可多张）",
             type=["png", "jpg", "jpeg", "webp"],
             key="shot",
-            help="背词 App 的生词本、课本上的一页、手写笔记都能试。"
+            accept_multiple_files=True,
+            help="背词 App 的生词本、课本上的一页、手写笔记都能试，一次可以选多张。"
             "只读出英文单词，序号、音标、词性、中文释义都不进词表。"
-            "上限 6 MB（一张手机照片通常 2–3 MB）；太大先裁掉空白和边框。",
+            "上传本身不设小门槛（单文件到 66 MB 都能传），但**读图只吃 6 MB 以内**："
+            "超过的会先自动等比缩到 6 MB 再读，认错几个字母可以自己改。",
         )
-        if shot is not None and shot.size > 6 * 1024 * 1024:
-            st.error(
-                f"这张 {shot.size / 1024 / 1024:.1f} MB，超过 6 MB，读图前先裁一下"
-                "（只留词表那一块最快，也更省钱）。"
-            )
-        elif shot is not None:
-            data = shot.getvalue()
-            digest = hashlib.sha256(data).hexdigest()
-            if st.session_state.get(OCR_DIGEST) != digest:
-                reader, why = _ocr_reader(provider, model)
-                if reader is None:
-                    st.error(f"读图没法开始：{why}")
-                else:
-                    with st.spinner("正在读图…"):
-                        got = ocr.read_words(data, backend=reader)
+        if shots:
+            files = list(shots)
+            total_mb = sum(f.size for f in files) / 1024 / 1024
+            if len(files) > 1:
+                st.caption(
+                    f"这次 {len(files)} 张、共 {total_mb:.1f} MB：会**一张一张读**，"
+                    "所以耗时是叠加的（每张 1–5 秒）；某一张失败不影响其它张。"
+                )
+            reader, why = _ocr_reader(provider, model)
+            items: dict[str, ocr.ImageRead] = st.session_state.setdefault(OCR_ITEMS, {})
+            notes: dict[str, str] = st.session_state.setdefault(OCR_NOTES, {})
+            if reader is None:
+                st.error(f"读图没法开始：{why}")
+            else:
+                fresh = [f for f in files if hashlib.sha256(f.getvalue()).hexdigest() not in items]
+                for index, f in enumerate(files, 1):
+                    data = f.getvalue()
+                    digest = hashlib.sha256(data).hexdigest()
+                    if digest in items:
+                        continue  # 这张读过：不重复花钱
+                    slim, note = ocr.shrink_to_fit(data)
+                    with st.spinner(f"正在读第 {index}/{len(files)} 张（{f.name}）…"):
+                        got = ocr.read_words(slim, backend=reader)
                     _log(
                         "OCR",
                         who=_visitor()[:6],
                         ok=got.ok,
                         words=len(got.words),
+                        mb=round(f.size / 1024 / 1024, 1),
                         secs=round(got.elapsed, 1),
                     )
-                    st.session_state[OCR_DIGEST] = digest
-                    st.session_state[OCR_RESULT] = got
-                    # 换了图：上一张图的勾选必须清掉，不然新词表里会混着旧选择
-                    st.session_state.pop(OCR_PICK, None)
+                    items[digest] = got
+                    if note:
+                        notes[digest] = note
+                if fresh:
+                    st.session_state.pop(OCR_PICK, None)  # 换了图：旧的选择必须清掉
 
-            got = st.session_state.get(OCR_RESULT)
-            if isinstance(got, ocr.ImageRead):
-                if got.ok and got.words:
-                    st.success(
-                        f"读出 {len(got.words)} 个词 · 用时 {got.elapsed:.1f} 秒 · "
-                        f"花费 {_shot_cost(got.cost)}"
-                    )
-                    # 这一步只「认字」，不知道哪个是你今天要背的：形近词（site）、派生词
-                    # （administration / guidance）、括号里的英文注释（pattern）都会被读出来。
-                    # 实测一张手写笔记 18 个词里有 6 个不是目标词，所以让人自己改，而不是替他猜。
-                    # 另外实测潦草时会「换一个字母」（zest→zeal、horizon→harden），所以这里
-                    # 用可以直接改字的文本框：删行 = 不要，改字母 = 纠正。
-                    # （原来的 st.pills 只能点掉；st.data_editor 在魔搭创空间里渲染不出来，
-                    #   063 的 chunk 401/RESET，线上只剩一句说明、没有表，所以两种都不用。）
-                    st.caption(
-                        "删掉不要的行，认错的字母直接改（实测潦草时会把 zest 读成 zeal）。"
-                        "形近词、派生词、括号里的英文注释都会被读出来——机器只认得字，"
-                        "哪个词属于今天的词表只有你知道。识别由视觉模型完成，不保证 100% "
-                        "准确，填进去之前扫一眼。"
-                    )
-                    if OCR_PICK not in st.session_state:
-                        st.session_state[OCR_PICK] = "\n".join(got.words)
-                    edited = st.text_area(
-                        "读出来的词（一行一个）",
-                        key=OCR_PICK,
-                        height=min(300, 46 + 26 * len(got.words)),
-                    )
-                    chosen: list[str] = []
-                    for line in (edited or "").splitlines():
-                        word = line.strip()
-                        if word and word.lower() not in {w.lower() for w in chosen}:
-                            chosen.append(word)
-                    st.button(
-                        f"把选中的 {len(chosen)} 个词填进上面的框" if chosen else "没有可填的词",
-                        on_click=_fill_words,
-                        args=("\n".join(chosen),),
-                        disabled=not chosen,
-                        use_container_width=True,
-                    )
-                else:
-                    st.warning(got.message)
+            got_list = [items[hashlib.sha256(f.getvalue()).hexdigest()]
+                        for f in files if hashlib.sha256(f.getvalue()).hexdigest() in items]
+            ok_list = [g for g in got_list if g.ok and g.words]
+            if ok_list:
+                merged: list[str] = []
+                seen: set[str] = set()
+                for g in ok_list:
+                    for word in g.words:
+                        if word.lower() not in seen:
+                            seen.add(word.lower())
+                            merged.append(word)
+                spend = sum(g.cost or 0 for g in got_list)
+                secs = sum(g.elapsed for g in got_list)
+                where = f"{len(ok_list)} 张" if len(files) > 1 else "这张"
+                st.success(
+                    f"{where}读出 {len(merged)} 个词 · 用时 {secs:.1f} 秒 · 花费 {_shot_cost(spend)}"
+                )
+                for f in files:
+                    note = notes.get(hashlib.sha256(f.getvalue()).hexdigest())
+                    if note:
+                        st.caption(f"{f.name}：{note}")
+                # 这一步只「认字」，不知道哪个是你今天要背的：形近词（site）、派生词
+                # （administration / guidance）、括号里的英文注释（pattern）都会被读出来。
+                # 实测一张手写笔记 18 个词里有 6 个不是目标词，所以让人自己改，而不是替他猜。
+                # 另外实测潦草时会「换一个字母」（zest→zeal、horizon→harden），所以这里
+                # 用可以直接改字的文本框：删行 = 不要，改字母 = 纠正。
+                # （原来的 st.pills 只能点掉；st.data_editor 在魔搭创空间里渲染不出来，
+                #   063 的 chunk 401/RESET，线上只剩一句说明、没有表，所以两种都不用。）
+                st.caption(
+                    "删掉不要的行，认错的字母直接改（实测潦草时会把 zest 读成 zeal）。"
+                    "形近词、派生词、括号里的英文注释都会被读出来——机器只认得字，"
+                    "哪个词属于今天的词表只有你知道。识别由视觉模型完成，不保证 100% "
+                    "准确，填进去之前扫一眼。"
+                )
+                if OCR_PICK not in st.session_state:
+                    st.session_state[OCR_PICK] = "\n".join(merged)
+                edited = st.text_area(
+                    "读出来的词（一行一个）",
+                    key=OCR_PICK,
+                    height=min(300, 46 + 26 * len(merged)),
+                )
+                chosen: list[str] = []
+                for line in (edited or "").splitlines():
+                    word = line.strip()
+                    if word and word.lower() not in {w.lower() for w in chosen}:
+                        chosen.append(word)
+                # 按钮说清是「追加」：不覆盖已经贴的那些词
+                try:
+                    had = len(importer.parse_pasted(words_text)[0]) if words_text.strip() else 0
+                except Exception:
+                    had = 0
+                label = (
+                    f"把这 {len(chosen)} 个词加进上面的框（保留已有的 {had} 个）"
+                    if chosen and had
+                    else f"把这 {len(chosen)} 个词填进上面的框" if chosen
+                    else "没有可填的词"
+                )
+                st.button(
+                    label,
+                    on_click=_append_words,
+                    args=("\n".join(chosen),),
+                    disabled=not chosen,
+                    use_container_width=True,
+                )
+            if len(ok_list) < len(files) or not ok_list:
+                fails = [f for f in files
+                         if hashlib.sha256(f.getvalue()).hexdigest() in items
+                         and not (items[hashlib.sha256(f.getvalue()).hexdigest()].ok)]
+                if fails and not ok_list:
+                    first = items[hashlib.sha256(fails[0].getvalue()).hexdigest()]
+                    st.warning(first.message)
                     st.caption(
                         "读图走的是千问的视觉模型（qwen-vl-ocr），换成别家 provider 就走不通；"
                         "这条不通时用上面的粘贴框即可，功能一样。"
                     )
-                if got.dropped:
+                elif fails:
                     st.caption(
-                        f"另有 {len(got.dropped)} 条没当成目标词（词组、纯中文、页码之类）："
-                        + "；".join(d.describe() for d in got.dropped[:3])
-                        + ("…" if len(got.dropped) > 3 else "")
+                        "下面这几张没读出来（其余张不受影响，可以单独重传或直接手打）："
+                        + "；".join(
+                            f"{f.name}：{items[hashlib.sha256(f.getvalue()).hexdigest()].message}"
+                            for f in fails[:3]
+                        )
                     )
+            dropped_all = [(g, d) for g in got_list for d in g.dropped]
+            if dropped_all:
+                st.caption(
+                    f"另有 {len(dropped_all)} 条没当成目标词（词组、纯中文、页码之类）："
+                    + "；".join(d.describe() for _, d in dropped_all[:3])
+                    + ("…" if len(dropped_all) > 3 else "")
+                )
 
         # 花钱要在按钮之前说，别等出结果才报账（owner 反馈）。按元写，分会让人现算。
         # 默认那一行 provider / model 都是空串，真正用的是 dprov / dmodel，所以这里跟着兜底。
