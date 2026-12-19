@@ -200,6 +200,54 @@ def _parse_entries(raw: object) -> dict[str, WordEntry]:
     return entries
 
 
+# ---------- 考试标签：只读一个几十 KB 的索引，不动 lexicon.json ----------
+
+EXAM_TAGS_FILE = "tags.json"
+# 项目只做四六级，所以索引里只放这两个；ECDICT 还有 gk/zk/ky/toefl/ielts/gre，
+# 要加就重跑 `tools/build_tags.py --keys cet4 cet6 ky`（词名进 JSON，体积线性涨）。
+EXAM_KEYS = ("cet4", "cet6")
+_TAGS_CACHE: dict[Path, dict[str, frozenset[str]] | None] = {}
+
+
+def exam_tags(path: Path | None = None) -> dict[str, frozenset[str]] | None:
+    """考试词表索引：`{"cet4": {词...}, "cet6": {词...}}`，没有这个文件就返回 None。
+
+    单独一个文件、按需加载：`lexicon.json` 5.5 MB 是每个进程都要吃的，
+    而「这批词里有几个六级词」只是一句提示，没理由让词库再多背 9 千个词名。
+    查表一律小写比较（ECDICT 里 `China` 这类大写词条与粘贴框里的输入本来就是同一个人写的词）。
+    """
+    from . import paths as _paths
+
+    target = path or (_paths.LEXICON_DIR / EXAM_TAGS_FILE)
+    if target in _TAGS_CACHE:
+        return _TAGS_CACHE[target]
+    result: dict[str, frozenset[str]] | None = None
+    if target.exists():
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw = None
+        if isinstance(raw, dict):
+            built = {
+                key: frozenset(str(w).strip().lower() for w in raw.get(key, []) if str(w).strip())
+                for key in EXAM_KEYS
+            }
+            if any(built.values()):
+                result = built
+    _TAGS_CACHE[target] = result
+    return result
+
+
+def exam_tag_counts(words: list[str], tags: dict[str, frozenset[str]]) -> dict[str, int]:
+    """一批词里各考试标签命中几个。
+
+    只数「在表里」的，**不数「不在表里」**：词组库 58,185 词里有 43,255 个（74.3%）
+    ECDICT 本来就没给考试标签，把「没标签」说成「不是六级词」就是错话。
+    """
+    seen = {normalize_token(w).lower() for w in words if normalize_token(w)}
+    return {key: sum(1 for w in seen if w in tags.get(key, frozenset())) for key in tags}
+
+
 def load(path: Path | None = None, *, allow_nltk: bool = True) -> Lexicon:
     from . import paths as _paths
 
