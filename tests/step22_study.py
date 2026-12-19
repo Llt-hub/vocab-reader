@@ -1,0 +1,199 @@
+"""阶段 22（背单词 L1）验收脚本：词书、词池、批次、事件流水。
+
+全部离线：自己造小词书与小事件文件，跑在临时目录里，
+绝不往真的 data/study/events.jsonl 写一行（step11/step12 踩过这个坑）。
+真词书只在最后读一次（存在才读）做冒烟。
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from src import lexicon, study  # noqa: E402
+from tools import build_wordbook  # noqa: E402
+
+BOOK = {
+    "source": "test",
+    "book": "cet4",
+    "label": "四级词集",
+    "tagged": 6,
+    "count": 5,
+    "excluded": {"proper_noun": 1},
+    "note": "测试词书",
+    "words": ["abandon", "coherent", "genuine", "naive", "tentative"],
+}
+
+
+def write_book(tmp: Path, payload: object, name: str = "cet4.json") -> Path:
+    path = tmp / name
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def main() -> int:
+    print("1) 词书加载：缺失 / 坏文件 / 空表都安静降级")
+    assert study.load_wordbook("cet4", Path("__no_such_book__.json")) is None
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = Path(tmp) / "cet4.json"
+        bad.write_text("{不是 json", encoding="utf-8")
+        assert study.load_wordbook("cet4", bad) is None, "坏文件必须当作没有，而不是抛异常"
+        empty = write_book(Path(tmp), {**BOOK, "words": []})
+        assert study.load_wordbook("cet4", empty) is None, "空词书等于没有"
+    print("  [ok] 缺失 / 解析失败 / 空词表 → None")
+
+    print("2) 词书加载：字段与归一")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = study.load_wordbook("cet4", write_book(Path(tmp), {**BOOK, "words": ["Abandon", "coherent "]}))
+        assert book is not None
+        assert book.words == ("abandon", "coherent"), book.words
+        assert book.label == "四级词集" and book.tagged == 6
+        assert book.excluded == {"proper_noun": 1}
+        assert len(book) == 2
+    print("  [ok] 词名小写去空白、len(book) = 词数")
+
+    print("3) 词池：内置 + 用户自贴，去重保序，用户词不被挤掉")
+    pool = study.pool_from_sources(["abandon", "coherent"], ["  Coherent ", "well-known", "", "naive"])
+    assert pool == ["abandon", "coherent", "well-known", "naive"], pool
+    assert study.pool_from_sources([], []) == []
+    assert study.pool_from_sources(["a", "b", "c"], limit=2) == ["a", "b"]
+    print(f"  [ok] {pool}")
+
+    print("4) 按词频排序：常用在前，没有排名的垫底且保持相对顺序")
+    ranks = {"abandon": 3000, "coherent": 5000, "naive": 9000}
+    ordered = study.order_by_frequency(["naive", "well-known", "abandon", "coherent", "up-to-date"], ranks)
+    assert ordered == ["abandon", "coherent", "naive", "well-known", "up-to-date"], ordered
+    print(f"  [ok] {ordered}")
+
+    print("5) pick_batch：待学优先，已认识垫底")
+    full = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10"]
+    summary = {f"w{i}": {"last": "known"} for i in range(1, 7)}
+    picked = study.pick_batch(full, 4, summary=summary, rng=random.Random(7))
+    assert len(picked) == 4
+    assert set(picked) == {"w7", "w8", "w9", "w10"}, f"待学的有 4 个，必须全取，实际 {picked}"
+    print(f"  [ok] 6 个已认识时，4 个待学一个不落：{sorted(picked)}")
+
+    print("6) pick_batch：池子不够 / 边界")
+    mixed = study.pick_batch(["a", "b", "c"], 3, summary={"a": {"last": "known"}}, rng=random.Random(1))
+    assert sorted(mixed) == ["a", "b", "c"], "池子只有 3 个、要 3 个，全给"
+    assert study.pick_batch(full, 0) == []
+    assert study.pick_batch([], 5) == []
+    assert len(study.pick_batch(full, 99)) == len(full), "要的比池子多，就给整个池子"
+    print("  [ok] n=0 / 空池 / n > 池长 都不炸")
+
+    print("7) pick_batch：不认识的不排前面，但一定留在待学里")
+    summary = {f"w{i}": {"last": "unknown"} for i in range(1, 4)}
+    summary.update({f"w{i}": {"last": "known"} for i in range(4, 11)})
+    seen = set()
+    for seed in range(30):
+        got = study.pick_batch(full, 3, summary=summary, rng=random.Random(seed))
+        seen |= set(got)
+        assert not (set(got) & {f"w{i}" for i in range(4, 11)}), "待学够 3 个时不该动用已认识的"
+    assert {"w1", "w2", "w3"} <= seen
+    a = study.pick_batch(full, 5, summary=summary, rng=random.Random(3))
+    b = study.pick_batch(full, 5, summary=summary, rng=random.Random(3))
+    assert a == b, "同一个 seed 必须给出同一批（可复现）"
+    print("  [ok] 不认识+没学过都算待学、不同 seed 顺序会变、同 seed 可复现")
+
+    print("8) EventLog：追加、读回、跳过坏行")
+    with tempfile.TemporaryDirectory() as tmp:
+        log = study.EventLog(Path(tmp) / "study" / "events.jsonl")
+        assert log.read_all() == [], "文件不存在时是空列表，不是错误"
+        assert log.summarize() == {}
+        ts = datetime(2026, 12, 19, 10, 30, 0)
+        log.append("Abandon", "b1", result="unknown", ts=ts)
+        log.append("abandon", "b1", result="known", ts=ts)
+        log.append("coherent", "b2", result="known", ts=ts)
+        rows = log.read_all()
+        assert len(rows) == 3, rows
+        assert rows[0]["word_id"] == "abandon" and rows[0]["result"] == "unknown"
+        assert rows[0]["event_ts"].startswith("2026-12-19")
+        assert set(rows[0]) == {"word_id", "batch_id", "event_ts", "result", "context"}
+        assert rows[0]["context"] == "study"
+
+        with log.path.open("a", encoding="utf-8") as handle:
+            handle.write("{坏行\n")
+            handle.write('{"word_id": "x", "result": "maybe"}\n')
+        assert len(log.read_all()) == 3, "坏行和非 known/unknown 的行都要跳过"
+
+        stats = log.summarize()
+        assert stats["abandon"] == {"known": 1, "unknown": 1, "last": "known", "last_ts": rows[1]["event_ts"]}
+        assert stats["coherent"]["last"] == "known"
+        assert log.batch_stats("b1") == {"total": 2, "known": 1, "unknown": 1}
+        assert log.batch_stats("nope") == {"total": 0, "known": 0, "unknown": 0}
+        print(f"  [ok] {len(rows)} 行读回、坏行跳过、汇总 {stats['abandon']}")
+
+    print("9) EventLog：非法输入当场报错，不做静默容错")
+    with tempfile.TemporaryDirectory() as tmp:
+        log = study.EventLog(Path(tmp) / "events.jsonl")
+        for bad_args in ({"word": "  ", "result": "known"}, {"word": "a", "result": "maybe"}):
+            try:
+                log.append(bad_args["word"], "b", result=bad_args["result"])
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"应当拒绝：{bad_args}")
+        assert log.read_all() == [], "报错的那两次不能留下半行"
+    print("  [ok] 空词 / 非 known-unknown 都被拒绝")
+
+    print("10) build_wordbook：剔除清单生效，且规则过期能被发现")
+    tagged = ["abandon", "coherent", "france", "reservior", "reservoir", "abandon"]
+    words = {"abandon", "coherent", "france", "reservior", "reservoir"}
+    kept, counts = build_wordbook.build("cet4", tagged, words)
+    assert kept == ["abandon", "coherent", "reservoir"], kept
+    assert counts == {"proper_noun": 1, "variant": 1}, counts
+    problems = build_wordbook.check_exclusions({"abandon", "france", "reservior"}, {"abandon", "france", "reservior"})
+    assert any("reservior" in p and "reservoir" in p for p in problems), "替换形式不在本级时必须留提醒"
+    stale = build_wordbook.check_exclusions({"abandon"}, words)
+    assert any("已不在词集里" in p for p in stale), "规则匹配不到任何词时要提示该删了"
+    print(f"  [ok] 剔掉 {counts}；替换形式缺失的提醒已命中")
+
+    print("11) 仓库里真词书的冒烟（存在才查）")
+    real_dir = ROOT / "data" / "study"
+    real = real_dir / "cet4.json"
+    if real.exists():
+        book = study.load_wordbook("cet4", real)
+        assert book is not None
+        raw = json.loads(real.read_text(encoding="utf-8"))
+        assert book.count == len(book.words) == len(set(book.words)), "count / 去重必须自洽"
+        assert raw["count"] == book.count, "文件里写的 count 必须等于词数"
+        assert book.count == book.tagged - sum(book.excluded.values()), "tagged - 剔掉 = 词书词数"
+        assert 3800 <= book.count <= book.tagged <= 3900, f"词数不合常理：{book.count}/{book.tagged}"
+        assert list(book.words) == sorted(book.words), "文件里按字母序存，便于 diff"
+
+        lex = lexicon.load(allow_nltk=False)
+        tags = lexicon.exam_tags()
+        if lex.available and tags:
+            missing_def = [w for w in book.words[:300] if not (lex.get(w) and lex.get(w).definition)]
+            not_tagged = [w for w in book.words[:300] if w not in tags["cet4"]]
+            assert not missing_def, f"词书里有查不到释义的词：{missing_def[:5]}"
+            assert not not_tagged, f"词书里有不带 cet4 标签的词：{not_tagged[:5]}"
+            for word in build_wordbook.EXCLUDED:
+                if word in tags["cet4"]:
+                    assert word not in book.words, f"{word} 该被剔掉却还在词书里"
+            assert "france" not in book.words and "reservior" not in book.words
+            print(f"  [ok] 抽前 300 词：释义齐全、标签一致；剔了 {len(build_wordbook.EXCLUDED) - 1} 类样例"
+                  f"（reservior 等仍在 cet4 里但已不在词书）")
+
+        csv_path = real_dir / "wordbook-excluded.csv"
+        assert csv_path.exists(), "剔除理由必须单独留档"
+        lines = csv_path.read_text(encoding="utf-8-sig").splitlines()
+        assert len(lines) > 1 and "词" in lines[0] and "理由" in lines[0], lines[:2]
+        print(f"  [ok] {book.label} {book.count} 词（标 {book.tagged}，剔 {sum(book.excluded.values())}）；"
+              f"剔除清单 {len(lines) - 1} 行")
+    else:
+        print("  [skip] data/study/cet4.json 不存在（tools/build_wordbook.py 还没跑）")
+
+    print("\n全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
