@@ -3,3 +3,9 @@ gatherUsageStats = false
 
 [client]
 toolbarMode = "viewer"
+
+[server]
+# 默认 200 MB 对「拍一张笔记」毫无意义，而且传到浏览器就慢。
+# 读图本身的上限是 6 MB（src/ocr.py MAX_IMAGE_BYTES），这里留 10 MB 让 6–10 MB 的图
+# 能落到界面里、由 app 给一句「先裁一下」的提示，而不是被 Streamlit 直接拒掉。
+maxUploadSize = 10

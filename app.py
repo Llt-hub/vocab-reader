@@ -199,14 +199,16 @@ def _catalog_models() -> dict[str, str]:
 
 
 def _shot_cost(cost: float | None) -> str:
-    """读图这一次花了多少。一次读图约 0.08 分，按元写会变成「0.0008 元」，读不出量级。"""
+    """读图这一次花了多少。一律按元写（owner 反馈：分会让人现算一遍）。"""
     if cost is None:
         return "—"
-    if cost == 0:
+    if cost <= 0:
         return "免费"
     if cost >= 0.01:
-        return pricing.format_yuan(cost)
-    return f"{cost * 100:.2f} 分"
+        return f"{cost:.2f} 元"
+    if cost >= 0.001:
+        return f"{cost:.3f} 元"
+    return "不到 0.001 元"
 
 
 def _short_money(model: str) -> str:
@@ -216,9 +218,10 @@ def _short_money(model: str) -> str:
         return "未收录价"
     if measured == 0:
         return "免费"
-    cents = measured * 100
-    if cents < 10:
-        return f"{cents:.1f} 分/篇"
+    if measured < 0.001:
+        return "不到 0.001 元/篇"
+    if measured < 0.01:
+        return f"{measured:.3f} 元/篇"
     return f"{measured:.2f} 元/篇"
 
 
@@ -229,10 +232,11 @@ def _money_hint(model: str) -> str:
         return "这一家没有实测花费，未收录单价"
     if measured == 0:
         return "免费模型"
+    if measured < 0.001:
+        return "实测一篇不到 0.001 元"
     if measured < 0.01:
-        return f"实测一篇约 {pricing.format_yuan(measured)}（不到 1 分）"
-    cents = measured * 100
-    return f"实测一篇约 {pricing.format_yuan(measured)}（{cents:.1f} 分）"
+        return f"实测一篇约 {measured:.3f} 元"
+    return f"实测一篇约 {measured:.2f} 元"
 
 
 # ---------- 生成 ----------
@@ -374,7 +378,7 @@ def _translate_whole_bar(
         else "译整篇（1 次请求）",
         key=f"whole-{key}",
         help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到。"
-             "这是一次真请求，会花钱（3 段短文约 0.33 分）",
+             "这是一次真请求，会花钱（3 段短文约 0.003 元）",
     )
     words = sum(len(p.split()) for p in plains)
     tail = ""
@@ -387,7 +391,7 @@ def _translate_whole_bar(
     st.caption(
         "整篇翻译让代词、承接词、术语前后一致；下面的每段也能单独点——"
         "单独翻更省，但「她」「它们」这类指代可能悬空。"
-        "点一下就是一次真请求（按 token 计费，3 段短文约 0.33 分）。" + tail
+        "点一下就是一次真请求（按 token 计费，3 段短文约 0.003 元）。" + tail
     )
 
     note = st.session_state.get(WHOLE_NOTE)
@@ -838,7 +842,7 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
         "漏了哪几个词会逐条列在这儿，不假装成功。"
     )
     st.caption(
-        "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：整篇约 0.33 分、单段约 0.11 分，"
+        "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：整篇约 0.003 元、单段约 0.001 元，"
         "花的是本站的 key，不是你的额度。"
     )
     st.info("上面填你的词表 → 点「生成文章」，就有一篇属于你的短文。")
@@ -1203,7 +1207,7 @@ def main() -> None:
         st.caption("仅为参考：实际按 token 用量计费，缓存命中与时段价都会让账单不一样。")
         # 翻译是另一笔钱，且**每一次点击都是真请求**（示例文章也一样），别让人以为折叠就等于免费
         st.caption(
-            "翻译另算，且**点一次就是一次真请求**：3 段短文实测整篇约 0.33 分、单段约 0.11 分"
+            "翻译另算，且**点一次就是一次真请求**：3 段短文实测整篇约 0.003 元、单段约 0.001 元"
             "（示例文章同理，花的是这把 key）。翻译不占每天的篇数额度"
             + (f"；为避免被一个人点光，另外限每位访客每天 {t_limit} 次翻译请求。"
                if on_hosted and t_limit > 0 else "，但它确实花钱。")
@@ -1252,14 +1256,27 @@ def main() -> None:
 
         # 截图入口：背单词的人手里是纸质书、是背词 App 的屏幕，不是一段能复制的文本。
         # 只负责「读出来、摆给你看、你点头才填进去」——绝不自动覆盖你已经贴了的东西。
+        # 这一块会花钱，所以「花多少」「只能认单词」必须写在图上传之前（owner 反馈：
+        # 提示放在识别结果后面等于事后才说；而且分会让人现算一遍，一律按元写）。
+        st.caption(
+            "只认单个单词：整句、词组（`listen to` / `look at`）、纯中文和页码都会跳过，"
+            "一条一条的单词表最合适。传图就调一次视觉模型，**按图的分辨率计费**，"
+            "实测一张手机照片 0.001–0.003 元；同一张图只读一次，不会重复扣。"
+        )
         shot = st.file_uploader(
             "或者传一张截图 / 拍一张",
             type=["png", "jpg", "jpeg", "webp"],
             key="shot",
             help="背词 App 的生词本、课本上的一页、手写笔记都能试。"
-            "只读出英文单词，序号、音标、词性、中文释义都不进词表。",
+            "只读出英文单词，序号、音标、词性、中文释义都不进词表。"
+            "上限 6 MB（一张手机照片通常 2–3 MB）；太大先裁掉空白和边框。",
         )
-        if shot is not None:
+        if shot is not None and shot.size > 6 * 1024 * 1024:
+            st.error(
+                f"这张 {shot.size / 1024 / 1024:.1f} MB，超过 6 MB，读图前先裁一下"
+                "（只留词表那一块最快，也更省钱）。"
+            )
+        elif shot is not None:
             data = shot.getvalue()
             digest = hashlib.sha256(data).hexdigest()
             if st.session_state.get(OCR_DIGEST) != digest:
@@ -1286,7 +1303,7 @@ def main() -> None:
                 if got.ok and got.words:
                     st.success(
                         f"读出 {len(got.words)} 个词 · 用时 {got.elapsed:.1f} 秒 · "
-                        f"约 {_shot_cost(got.cost)}"
+                        f"花费 {_shot_cost(got.cost)}"
                     )
                     # 这一步只「认字」，不知道哪个是你今天要背的：形近词（site）、派生词
                     # （administration / guidance）、括号里的英文注释（pattern）都会被读出来。
@@ -1332,6 +1349,22 @@ def main() -> None:
                         + "；".join(d.describe() for d in got.dropped[:3])
                         + ("…" if len(got.dropped) > 3 else "")
                     )
+
+        # 花钱要在按钮之前说，别等出结果才报账（owner 反馈）。按元写，分会让人现算。
+        # 默认那一行 provider / model 都是空串，真正用的是 dprov / dmodel，所以这里跟着兜底。
+        unit = MEASURED_PER_ARTICLE.get(model or dmodel)
+        if unit is None:
+            cost_line = "点「生成文章」就是一次真请求，按 token 计费（这一家没实测过单价）。"
+        elif unit == 0:
+            cost_line = "点「生成文章」就是一次真请求，这个模型免费。"
+        else:
+            cost_line = (
+                f"点「生成文章」就是一次真请求：实测一篇约 {_shot_cost(unit)}，"
+                "词多自动分篇就按篇累加。"
+            ) if not _shot_cost(unit).startswith("不到") else (
+                "点「生成文章」就是一次真请求：实测一篇不到 0.001 元，词多自动分篇就按篇累加。"
+            )
+        st.caption(cost_line)
 
         col1, col2 = st.columns([1, 1])
         with col1:
