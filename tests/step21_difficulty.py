@@ -110,6 +110,19 @@ def main() -> int:
         assert not d8.freq_available and d8.hard_ratio == 0.0 and d8.freq_median_rank is None
         print(f"  [ok] 分档 {d6.freq_counts}、5000 词外 {d6.hard_ratio:.0%}、中位排名 {d6.freq_median_rank:.0f}")
 
+        print("5c) 真题标定里的专名剔除（tools/measure_exam.py）")
+        from tools.measure_exam import strip_proper  # noqa: E402
+
+        clean, names = strip_proper(
+            "The Dutch developer Levels met Maya in New York. She works with Slack daily."
+        )
+        # 句首的 The / She 只是句首大写，不是专名；句中大写才是
+        assert {"Dutch", "Levels", "Maya", "New", "York", "Slack"} <= set(names), names
+        assert "The" not in names and "She" not in names, names
+        assert "Dutch" not in clean and "Slack" not in clean, clean
+        assert clean.startswith("The  developer"), clean[:40]
+        print(f"  [ok] 剔掉 {len(names)} 个专名、句首大写不动：{clean[:46]!r}")
+
         print("6) 真数据冒烟（存在才跑）")
         real_tags = lexicon.exam_tags(ROOT / "data" / "lexicon" / "tags.json")
         real_lex = lexicon.load()
