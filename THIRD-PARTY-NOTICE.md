@@ -23,3 +23,6 @@ ECDICT 以 **MIT License** 发布（Copyright (c) 2017 Linwei），其 `LICENSE`
   说明一点边界：这两列是 BNC / COCA 语料的**统计结果**（词的排名），本项目只把它当作
   「这个词有多常见」的数值使用——本地算比例、界面显示百分比，不分发语料原文、不提供语料检索。
   语料本身的条款与 MIT 不是一回事，这个区别留在这里，免得以后有人以为 MIT 覆盖了全部来源。
+- `data/study/cet4.json` / `cet6.json`（`tools/build_wordbook.py`）是从上面那份 `tags.json`
+  再筛一遍得到的词名子集（只留词名，不含释义与排名），同属 ECDICT 的衍生数据，随 MIT 一并分发。
+  `data/study/wordbook-excluded.csv` 记录了被剔掉的 11 个词与理由，也一并随 MIT 分发。
