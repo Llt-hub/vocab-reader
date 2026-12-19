@@ -19,6 +19,7 @@ state / might / part / against / system —— 这些词要背四级的人多半
 from __future__ import annotations
 
 import json
+import os
 import random
 from dataclasses import dataclass
 from datetime import datetime
@@ -302,6 +303,56 @@ class BatchLog:
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
         return row
+
+    def attach(
+        self,
+        batch_id: str,
+        *,
+        record: str | None = None,
+        record_words: list[str] | tuple[str, ...] | None = None,
+        ts: datetime | str | None = None,
+    ) -> dict | None:
+        """给某一批补上「生成的是哪一篇」（V0.7.44）。
+
+        为什么要有这一步：批次只把「这一批生成过文章」记在内存里时，刷新或换个会话
+        恢复回来就不知道了——结束页的生成按钮还能再点一次，等于悄悄再花一次钱。
+        把记录文件名写进批次行，恢复出来的批次就知道自己已经生成过。
+
+        **不另起一行**：一批本来就只有一行，补字段直接重写那一行。一天也就几行，
+        重写比「补丁行 + 读时归并」便宜，也不会让 `latest()` 多一套合并逻辑。
+        写临时文件再 `os.replace`：中途崩掉也不会留下写了一半的 jsonl。
+
+        找不到这一批（文件被清空、batch_id 对不上）返回 None，不写。
+        """
+        rows = self.read_all()
+        target = None
+        for row in rows:
+            if str(row.get("batch_id")) == str(batch_id):
+                target = row  # 同 id 多行时取最后一行
+        if target is None:
+            return None
+        if record is not None:
+            target["record"] = Path(str(record)).name
+        if record_words is not None:
+            cleaned = [normalize_token(w) for w in record_words]
+            target["record_words"] = [w for w in cleaned if w]
+        if isinstance(ts, str) and ts.strip():
+            target["generated_at"] = ts.strip()
+        else:
+            target["generated_at"] = (ts or datetime.now()).astimezone().isoformat(
+                timespec="seconds"
+            )
+        self._write_all(rows)
+        return target
+
+    def _write_all(self, rows: list[dict]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        text = "".join(
+            json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows
+        )
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, self.path)
 
     def read_all(self) -> list[dict]:
         if not self.path.exists():

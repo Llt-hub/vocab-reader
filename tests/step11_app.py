@@ -633,6 +633,65 @@ def main() -> int:
     assert any(str(b.label) == "开始这一批" for b in at10.button), "过期后应回到开始页"
     print("  [ok] 超过 6 小时：回到开始页，不接旧批次")
 
+    print("15) 生成过的批次恢复回来：不摆主按钮，要勾「会再花一次钱」才点得到")
+    # 再换一套干净目录：这一组要真的跑一次生成（demo 后端，不花钱）
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    at11 = new_app()
+    [s for s in at11.slider if s.label == "这一批背几个"][0].set_value(6).run()
+    [b for b in at11.button if str(b.label) == "开始这一批"][0].click().run()
+    for _ in range(6):
+        [b for b in at11.button if str(b.label) == "不认识"][0].click().run()
+    gen_btn = [b for b in at11.button if "用累计" in str(b.label) and "生成" in str(b.label)]
+    assert gen_btn, [str(b.label) for b in at11.button]
+    gen_btn[0].click().run()
+    assert not at11.exception, at11.exception
+    made = at11.session_state["study_batch"]
+    assert made.get("record") and made.get("record_name"), made.keys()
+    name = made["record_name"]
+    rows = [
+        json.loads(line)
+        for line in paths.STUDY_BATCHES_FILE.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    saved = [r for r in rows if r["batch_id"] == made["id"]][-1]
+    assert saved.get("record") == name, saved
+    assert saved.get("generated_at"), "批次行要记下什么时候生成的"
+    assert len(rows) == 1, "补字段不能新增行"
+    print(f"  [ok] 生成后批次行记下 {name}（同一行，不新增）")
+
+    before = len(list(paths.RECORDS_DIR.glob("*.md")))
+    at12 = new_app()  # 新会话 = 刷新/关掉再打开
+    back = at12.session_state.get("study_batch") or {}
+    assert back.get("generated") is True, back
+    assert back.get("record_name") == name, back
+    body = texts(at12)
+    assert "这一批已经生成过一篇文章" in body, body[-900:]
+    labels = [str(b.label) for b in at12.button]
+    assert not any("用累计" in lab for lab in labels), f"已经生成过还摆主按钮：{labels}"
+    assert not any("用整批" in lab for lab in labels), labels
+    arm = [c for c in at12.checkbox if "会再花一次钱" in str(c.label)]
+    assert arm and arm[0].value is False, "二次确认必须默认不勾"
+    assert len(list(paths.RECORDS_DIR.glob("*.md"))) == before, "恢复不许偷偷再生成一篇"
+    print("  [ok] 恢复后只报「已经生成过」，按钮在勾选之前不出现")
+
+    arm[0].set_value(True).run()
+    again = [b for b in at12.button if "用整批" in str(b.label)]
+    assert again, [str(b.label) for b in at12.button]
+    again[0].click().run()
+    assert not at12.exception, at12.exception
+    made2 = at12.session_state["study_batch"]
+    assert made2.get("record_name"), "二次生成后也要更新批次行"
+    assert len(list(paths.RECORDS_DIR.glob("*.md"))) == before + 1, "确认之后应当真的生成一篇"
+    rows = [
+        json.loads(line)
+        for line in paths.STUDY_BATCHES_FILE.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [r for r in rows if r["batch_id"] == made2["id"]][-1]["record"] == made2["record_name"]
+    print("  [ok] 勾选之后才生成，批次行跟着更新（仍是一行）")
+
     print("\n全部通过")
     return 0
 

@@ -1046,6 +1046,7 @@ def _study_start(pool: list[str], n: int, book: str = "") -> None:
     }
     st.session_state[STUDY_REVEAL] = False
     st.session_state.pop(STUDY_SKIP_RESTORE, None)
+    st.session_state.pop("regen_arm", None)  # 新一批要重新确认「会再花一次钱」
     try:
         study.BatchLog().start(batch_id, words, book=book, ts=started_at)
     except (OSError, ValueError):
@@ -1069,12 +1070,18 @@ def _study_restore(ttl_hours: float = study.BATCH_TTL_HOURS) -> dict | None:
     index = 0
     while index < len(words) and words[index] in done:
         index += 1
+    record_name = str(row.get("record") or "")
     return {
         "id": str(row["batch_id"]),
         "words": words,
         "index": index,
         "restored": True,
         "started_at": row.get("started_at", ""),
+        # V0.7.44：这一批生成过哪一篇也从批次行里读回来。恢复出来的批次如果不知道
+        # 自己生成过，结束页的按钮还能再点一次 = 悄悄再花一次钱。
+        "generated": bool(record_name),
+        "record_name": record_name,
+        "record_words": [w for w in row.get("record_words") or [] if w],
     }
 
 
@@ -1166,9 +1173,15 @@ def _study_recover() -> dict | None:
                     result=event["result"],
                     ts=event["event_ts"] or None,
                 )
-        study.BatchLog().start(
+        batch_log = study.BatchLog()
+        batch_log.start(
             row["batch_id"], row["words"], book=row.get("book", ""), ts=row.get("started_at") or None
         )
+        if row.get("record"):
+            # 回灌时把「这一批生成过哪一篇」也补上，否则救回来之后又变成「没生成过」
+            batch_log.attach(
+                row["batch_id"], record=row["record"], record_words=row.get("record_words") or []
+            )
     except (OSError, ValueError):
         return None
     return _study_restore(ttl_hours=BROWSER_TTL_HOURS)
@@ -1180,6 +1193,7 @@ def _study_reset() -> None:
     st.session_state[STUDY_REVEAL] = False
     st.session_state[STUDY_SKIP_RESTORE] = True
     st.session_state[LS_DIRTY] = True  # 备份里也把当前批次置空，否则重开又接回来
+    st.session_state.pop("regen_arm", None)
 
 
 def _study_reveal() -> None:
@@ -1196,6 +1210,20 @@ def _study_mark(result: str) -> None:
     batch["index"] += 1
     st.session_state[STUDY_REVEAL] = False
     st.session_state[LS_DIRTY] = True  # 交回渲染时统一写浏览器；回调里不渲染组件
+
+
+def _record_when(name: str) -> str:
+    """批次行里存的是记录文件名；能读出来就报「什么时候生成的」，读不到就空着。
+
+    不编造：容器重建后文件可能已经不在了，这时候只说「已经生成过」，不假装还能打开。
+    """
+    if not name:
+        return ""
+    try:
+        meta = records.parse(paths.RECORDS_DIR / name)
+    except OSError:
+        return ""
+    return meta.when() if meta else ""
 
 
 def _study_today() -> tuple[int, int, int]:
@@ -1399,14 +1427,40 @@ def _study_tab(
                 if take
                 else "还没有没掌握的词"
             )
-            c1, c2 = st.columns([1, 1])
-            want_unknown = c1.button(
-                word_btn,
-                type="primary",
-                use_container_width=True,
-                disabled=not take,
-            )
-            want_all = c2.button(f"用整批 {len(words)} 个词生成", use_container_width=True)
+            # 这一批生成过没有：本次会话里刚生成（`batch["record"]` 还在内存里），
+            # 或者是恢复回来的、从批次行读到过（V0.7.44）。已经生成过就不能再摆一个
+            # 「看起来没生成过」的主按钮——点一下就再花一次钱，而用户以为只是看看。
+            generated_before = bool(batch.get("generated") or batch.get("record"))
+            want_unknown = want_all = False
+            if generated_before:
+                if not batch.get("record"):
+                    when = _record_when(str(batch.get("record_name") or ""))
+                    st.caption(
+                        "这一批已经生成过一篇文章"
+                        + (f"（{when} 生成的）" if when else "")
+                        + "，在「历史」里能重新打开。"
+                    )
+                # 已经生成过就不摆主按钮：不勾这个框就点不到任何生成按钮，
+                # 勾上的字面意思就是「我知道会再花一次钱」（V0.7.44）。
+                if st.checkbox("再生成一篇（会再花一次钱）", key="regen_arm"):
+                    c1, c2 = st.columns([1, 1])
+                    want_unknown = c1.button(
+                        word_btn, use_container_width=True, disabled=not take, key="regen_unknown"
+                    )
+                    want_all = c2.button(
+                        f"用整批 {len(words)} 个词生成",
+                        use_container_width=True,
+                        key="regen_all",
+                    )
+            else:
+                c1, c2 = st.columns([1, 1])
+                want_unknown = c1.button(
+                    word_btn,
+                    type="primary",
+                    use_container_width=True,
+                    disabled=not take,
+                )
+                want_all = c2.button(f"用整批 {len(words)} 个词生成", use_container_width=True)
             st.button("再来一批", use_container_width=True, on_click=_study_reset)
 
             # 自动生成：只在「刚背完这一批」的这一次渲染里触发，且只触发一次。
@@ -1440,6 +1494,17 @@ def _study_tab(
                     if out is not None:
                         batch["record"] = out
                         batch["record_words"] = picked
+                        # 把「生成的是哪一篇」写进批次行：恢复回来的批次才知道自己生成过，
+                        # 也就不会在结束页再给一个「用累计 N 个生词生成」的主按钮（V0.7.44）。
+                        batch["record_name"] = Path(out[1]).name
+                        batch["generated"] = True
+                        try:
+                            study.BatchLog().attach(
+                                batch["id"], record=batch["record_name"], record_words=picked
+                            )
+                        except OSError:
+                            pass
+                        st.session_state[LS_DIRTY] = True
 
             saved = batch.get("record")
             if saved:

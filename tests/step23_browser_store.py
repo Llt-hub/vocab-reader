@@ -88,6 +88,22 @@ def main() -> int:
     assert store.batch_row(store.loads(store.dumps(batch=None, events=[]))) is None
     print(f"  [ok] 事件 {len(rows)} 条、批次 {brow['batch_id']}")
 
+    print("7) 批次里「生成过哪一篇」也要能往返（V0.7.44）")
+    made = dict(batch, record_name=r"C:\logs\2026-12-19-1010-ab12.md", record_words=["abandon"])
+    back = store.loads(store.dumps(batch=made, index=3, events=[]))
+    assert back["batch"]["record"] == "2026-12-19-1010-ab12.md", back["batch"]
+    assert back["batch"]["record_words"] == ["abandon"], back["batch"]
+    assert store.batch_row(back)["record"] == "2026-12-19-1010-ab12.md"
+    # 更早的批次只有生成结果五元组（第 2 个是路径），也得能取出文件名
+    legacy = store.loads(
+        store.dumps(batch=dict(batch, record=("obj", r"/tmp/rec/2026-12-19-0900-zz.md", "note")), events=[])
+    )
+    assert legacy["batch"]["record"] == "2026-12-19-0900-zz.md", legacy["batch"]
+    # 没生成过的批次不能凭空多出一个 record 字段值
+    plain = store.loads(store.dumps(batch=batch, index=0, events=[]))
+    assert plain["batch"]["record"] == "" and plain["batch"]["record_words"] == []
+    print("  [ok] record 存文件名、旧五元组兼容、没生成过的批次为空")
+
     print("\n全部通过")
     return 0
 

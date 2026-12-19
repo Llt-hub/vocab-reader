@@ -62,7 +62,25 @@ def _clean_batch(batch: dict | None) -> dict | None:
         "started_at": str(batch.get("started_at") or ""),
         "book": str(batch.get("book") or ""),
         "words": words,
+        # 这一批生成过哪一篇（V0.7.44）：恢复回来才知道「已经生成过」，
+        # 否则结束页的按钮能再点一次，等于悄悄再花一次钱。
+        "record": _record_name(batch),
+        "record_words": [str(w) for w in (batch.get("record_words") or []) if str(w).strip()],
     }
+
+
+def _record_name(batch: dict) -> str:
+    """从会话里的批次取记录文件名。
+
+    `record_name` 是 V0.7.44 起显式记的；更早的批次只有 `record`（生成结果五元组，
+    第 2 个是路径），所以顺手兼容一下，取路径的文件名——线上容器路径每次都不一样，
+    存绝对路径没有意义。
+    """
+    name = batch.get("record_name") or batch.get("record")
+    if not isinstance(name, str):
+        # 更早的批次只有生成结果五元组（第 2 个是路径）
+        name = name[1] if isinstance(name, (list, tuple)) and len(name) > 1 else ""
+    return str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
 
 
 def loads(raw: str | None) -> dict | None:
@@ -112,4 +130,6 @@ def batch_row(state: dict) -> dict | None:
         "started_at": batch.get("started_at", ""),
         "book": batch.get("book", ""),
         "words": list(batch["words"]),
+        "record": batch.get("record", ""),
+        "record_words": list(batch.get("record_words") or []),
     }
