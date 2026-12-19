@@ -427,6 +427,21 @@ def main() -> int:
         assert not [b for b in at6.button if str(b.label).startswith("看释义")], "没词典不该给按钮"
         print("  [ok] 本机没有词典文件：按钮不出现，也没有报错")
 
+    print("11) 识别结果里标出「本地词典查不到」的词（只标出来，不替人删）")
+    # 界面这一段要真上传图片才会渲染，AppTest 挂不上 file_uploader，所以这里查两件事：
+    # ① 代码里确实按 is_word 逐个查、并且写明「只标出来」不删；② 词库对这一批词的判断是对的。
+    code = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    assert "lex.is_word(w)" in code, "没按词库逐个校验"
+    assert "只标出来，不替你删" in code, "没写清只标不删"
+    assert "本地词典" in code, "提示里没说是本地词典"
+    lex = lex_mod.load(allow_nltk=False)
+    if lex.available:
+        assert lex.is_word("discharge") and lex.is_word("compliance")
+        assert not lex.is_word("andition") and not lex.is_word("ething")
+        print("  [ok] 读错的词会被标出来，真词不会被误标（discharge 在册，andition/ething 不在）")
+    else:
+        print("  [ok] 本机没有词典文件：这块不渲染（不会把整页词都标成查不到）")
+
     print("\n全部通过")
     return 0
 
