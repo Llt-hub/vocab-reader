@@ -285,6 +285,8 @@ WHOLE_NOTE = "translation_whole_note"
 # 不加这道闸的话，上传一次图之后每次 rerun（哪怕只是拖一下滑条）都会再花一次钱。
 OCR_DIGEST = "shot_digest"
 OCR_RESULT = "shot_result"
+# 勾选确认的选中项。换一张图要清掉，否则上一张图的词会留在里面
+OCR_PICK = "shot_pick"
 
 
 @st.cache_resource(show_spinner=False)
@@ -1276,6 +1278,8 @@ def main() -> None:
                     )
                     st.session_state[OCR_DIGEST] = digest
                     st.session_state[OCR_RESULT] = got
+                    # 换了图：上一张图的勾选必须清掉，不然新词表里会混着旧选择
+                    st.session_state.pop(OCR_PICK, None)
 
             got = st.session_state.get(OCR_RESULT)
             if isinstance(got, ocr.ImageRead):
@@ -1284,13 +1288,27 @@ def main() -> None:
                         f"读出 {len(got.words)} 个词 · 用时 {got.elapsed:.1f} 秒 · "
                         f"约 {_shot_cost(got.cost)}"
                     )
-                    # 已经填进上面的框之后就不再复述一遍词表：那时框里就是它，重复两遍更乱
-                    if [w.strip() for w in words_text.splitlines() if w.strip()] != got.words:
-                        st.caption("、".join(got.words))
+                    # 这一步只「认字」，不知道哪个是你今天要背的：形近词（site）、派生词
+                    # （administration / guidance）、括号里的英文注释（pattern）都会被读出来。
+                    # 实测一张手写笔记 18 个词里有 6 个不是目标词，所以让人点掉，而不是替他猜。
+                    st.caption(
+                        "点掉不是你要背的再填。形近词、派生词、括号里的英文注释都会被读出来——"
+                        "机器只认得字，哪个词属于今天的词表只有你知道。"
+                    )
+                    if st.session_state.get(OCR_DIGEST) == digest and OCR_PICK not in st.session_state:
+                        st.session_state[OCR_PICK] = list(got.words)
+                    chosen = st.pills(
+                        "这些是读出来的词",
+                        options=got.words,
+                        selection_mode="multi",
+                        key=OCR_PICK,
+                        label_visibility="collapsed",
+                    ) or []
                     st.button(
-                        "用这 %d 个词填进上面的框" % len(got.words),
+                        f"把选中的 {len(chosen)} 个词填进上面的框" if chosen else "先勾几个词",
                         on_click=_fill_words,
-                        args=("\n".join(got.words),),
+                        args=("\n".join(chosen),),
+                        disabled=not chosen,
                         use_container_width=True,
                     )
                 else:

@@ -147,6 +147,27 @@ def main() -> int:
     assert drops == [], [d.describe() for d in drops]
     print("  [ok] （放弃）与（adj. 连贯的）都没造成错误丢弃")
 
+    print("13) 项目符号被读成单个字母时不能把整行判成词组")
+    # 手写笔记每行开头一个 △，OCR 把 △ 读成 D（还有 ○→O、□→A 的读法），
+    # 于是「D guild n. 同一工作」成了两个英文词、整行被当词组丢掉。
+    # 实测一张 10 个目标词的笔记只活下来 1 个（06 §2.40）。
+    got, drops = importer.parse_pasted(
+        "D guild n. 同一工作\n"
+        "D vice n. 反对（黄赌毒罪）的\n"
+        "D code n. 码，代码\n"
+        "O sort v. 分类，整理\n"
+        "A plot n. 故事情节\n"
+    )
+    assert got == ["guild", "vice", "code", "sort", "plot"], got
+    print(f"  [ok] 段首单字母被剥掉，5 个词全部留下 → {', '.join(got)}")
+
+    print("14) 真词组不因为剥单字母而变成单词")
+    for line in ("a good habit 好习惯", "I am here", "give up 放弃"):
+        got, drops = importer.parse_pasted(line)
+        assert got == [], (line, got)
+        assert any("词组" in d.reason for d in drops), (line, [d.reason for d in drops])
+    print("  [ok] a good habit / I am here / give up 仍被判成词组，不会只取后半截")
+
     print("\n全部通过")
     return 0
 
