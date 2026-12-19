@@ -130,6 +130,32 @@ def main() -> int:
         assert log.batch_stats("nope") == {"total": 0, "known": 0, "unknown": 0}
         print(f"  [ok] {len(rows)} 行读回、坏行跳过、汇总 {stats['abandon']}")
 
+    print("8b) EventLog.pending：跨批次累计「不认识」，标了认识就出池，最久没碰的在前")
+    with tempfile.TemporaryDirectory() as tmp:
+        log = study.EventLog(Path(tmp) / "events.jsonl")
+        assert log.pending() == [], "没有流水时是空池"
+        day = datetime(2026, 12, 19, 8, 0, 0)
+        # 第一轮：a、b 不认识，c 认识
+        log.append("a", "b1", result="unknown", ts=day.replace(hour=8, minute=0))
+        log.append("b", "b1", result="unknown", ts=day.replace(hour=8, minute=1))
+        log.append("c", "b1", result="known", ts=day.replace(hour=8, minute=2))
+        assert log.pending() == ["a", "b"], log.pending()
+        # 第二轮：a 又不认识（时刻刷新，排到后面）、c 改口说不认识（新入池）、d 也是
+        log.append("a", "b2", result="unknown", ts=day.replace(hour=9, minute=0))
+        log.append("c", "b2", result="unknown", ts=day.replace(hour=9, minute=1))
+        log.append("d", "b2", result="unknown", ts=day.replace(hour=9, minute=2))
+        assert log.pending() == ["b", "a", "c", "d"], log.pending()
+        assert log.pending(limit=2) == ["b", "a"], "超上限先取最久没碰的"
+        assert len(log.pending()) == len(set(log.pending())), "同一个词只能出现一次"
+        # 第三轮把 b 点成认识：跨批次也要立刻出池
+        log.append("b", "b3", result="known", ts=day.replace(hour=10, minute=0))
+        assert log.pending() == ["a", "c", "d"], log.pending()
+        # 坏行不影响累计口径
+        with log.path.open("a", encoding="utf-8") as handle:
+            handle.write("{坏行\n")
+        assert log.pending() == ["a", "c", "d"], log.pending()
+        print(f"  [ok] 两轮去重后 4 个、标认识立刻出池、limit 取最久没碰的、坏行不影响")
+
     print("9) EventLog：非法输入当场报错，不做静默容错")
     with tempfile.TemporaryDirectory() as tmp:
         log = study.EventLog(Path(tmp) / "events.jsonl")

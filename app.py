@@ -1155,7 +1155,8 @@ def _study_tab(
         st.markdown("#### 先背一批，再用这批词生成文章")
         st.caption(
             "词从词书里取，不用自己粘贴。标「不认识」的词不会丢——它会一直留在待学里，"
-            "下一批优先再出现，直到你点「认识」。"
+            "下一批优先再出现，直到你点「认识」。这些词还会跨批次攒着，"
+            "所以背两轮、三轮之后可以把攒下的生词一次生成一篇文章。"
         )
         labels = list(books) + [f"我从「生成」页贴的词（当前 {len(pasted_words)} 个）"]
         pick = st.radio("从哪取词", labels, horizontal=True, key=STUDY_BOOK)
@@ -1175,6 +1176,12 @@ def _study_tab(
         used, known, unknown = _study_today()
         if used:
             st.caption(f"今天已经背了 {used} 个：{known} 个认识、{unknown} 个还不认识。")
+        stuck = log.pending()
+        if stuck:
+            st.caption(
+                f"手上还有 {len(stuck)} 个词没掌握（最新一次标了「不认识」，点过「认识」才算过）。"
+                "背到它们时会优先再出现。"
+            )
 
         st.button(
             "开始这一批" if pool else "先有词才能开始",
@@ -1203,30 +1210,49 @@ def _study_tab(
             if unknown_words:
                 st.caption("这几个下一批会再出现：" + "、".join(f"`{w}`" for w in unknown_words))
 
+            # 「不认识」是累计的（V0.7.41）：生词跨批次攒着，攒到够一篇文章再生成。
+            # 按词去重——第二轮又背到第一轮那个词，池子里还是一个。
+            auto_n = int(st.session_state.get(STUDY_AUTO_N, STUDY_AUTO_DEFAULT))
+            stuck = log.pending()
+            take = stuck[:auto_n]
+            if stuck:
+                tip = (
+                    f"生词是累计的：连同前几批，现在手上有 {len(stuck)} 个词还没掌握，"
+                    "只要没点「认识」就一直留着。"
+                )
+                if len(stuck) > len(take):
+                    tip += f"一次最多带 {len(take)} 个，先挑最久没碰的。"
+                st.caption(tip)
+
+            word_btn = (
+                f"用累计 {len(stuck)} 个生词生成"
+                + (f"（取 {len(take)} 个）" if len(stuck) > len(take) else "")
+                if take
+                else "还没有没掌握的词"
+            )
             c1, c2 = st.columns([1, 1])
             want_unknown = c1.button(
-                f"用这 {len(unknown_words)} 个生词生成" if unknown_words else "没有生词可生成",
+                word_btn,
                 type="primary",
                 use_container_width=True,
-                disabled=not unknown_words,
+                disabled=not take,
             )
             want_all = c2.button(f"用整批 {len(words)} 个词生成", use_container_width=True)
             st.button("再来一批", use_container_width=True, on_click=_study_reset)
 
             # 自动生成：只在「刚背完这一批」的这一次渲染里触发，且只触发一次。
             # 默认关——自动花钱的事不该替人决定（03 §9.7）。
-            auto_n = int(st.session_state.get(STUDY_AUTO_N, STUDY_AUTO_DEFAULT))
             auto_now = (
                 bool(st.session_state.get(STUDY_AUTO))
                 and not batch.get("generated")
-                and bool(unknown_words)
+                and bool(take)
             )
 
             if auto_now or want_unknown or want_all:
                 # 任何一次生成都算「这一批生成过了」：否则手动生成完再重跑页面，
                 # 自动开关还开着、unknown 又非空，会再花一次钱。
                 batch["generated"] = True
-                picked = unknown_words[:auto_n] if (auto_now or want_unknown) else words
+                picked = take if (auto_now or want_unknown) else words
                 if picked:
                     with st.spinner(f"正在用 {len(picked)} 个词生成文章…"):
                         out = _study_generate(
@@ -1263,7 +1289,7 @@ def _study_tab(
         value=False,
         key=STUDY_AUTO,
         help="默认关：会自动花钱的事不该替你做。打开后，在最后一张卡点完时自动用"
-        "「这批里你标了不认识的词」生成——全认识就不生成。也可以不打开，背完自己点按钮。",
+        "「累计还没掌握的词」生成——一个都没有就不生成。也可以不打开，背完自己点按钮。",
     )
     st.slider(
         "自动生成时最多用几个词",
@@ -1623,7 +1649,9 @@ def main() -> None:
         )
         st.caption("释义是本地词典查表，0 请求、0 花费；停留时长只是别让你一直盯着它。")
 
-    tab_write, tab_study, tab_history = st.tabs(["生成", "背单词", "历史"])
+    # 背单词放第一个（V0.7.41）：产品的入口是「先背」，粘贴/上传只是没词书时的旁路。
+    # 变量名顺序跟着标签走，下面 with tab_xxx 的块位置不用动——Streamlit 的标签顺序只认这个列表。
+    tab_study, tab_write, tab_history = st.tabs(["背单词", "生成", "历史"])
 
     with tab_write:
         words_text = st.text_area(

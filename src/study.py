@@ -219,3 +219,21 @@ class EventLog:
             if row.get("batch_id") == batch_id:
                 counts[row["result"]] = counts.get(row["result"], 0) + 1
         return {"total": sum(counts.values()), **counts}
+
+    def pending(self, limit: int | None = None) -> list[str]:
+        """还没掌握的词：最新一次是「不认识」，之后没再标「认识」。
+
+        口径是**累计、跨批次**的（V0.7.41）：第一轮标 4 个、第二轮标 5 个，
+        这里给的是两轮合起来去重后的那批词，而不是各自算各自的。
+        理由很直白——「生词攒够一批再生成」这件事天然跨批次，
+        每批只拿本批的 4 个，永远凑不到能撑起一篇文章的两三成覆盖率。
+
+        排序按「最后一次碰到的时间」从早到晚：超过上限时先取最久没碰的，
+        顺手做了一个最朴素的「先复习最老的」，不需要另存字段。
+        """
+        last: dict[str, tuple[str, str]] = {}
+        for row in self.read_all():
+            last[row["word_id"]] = (row["result"], str(row.get("event_ts", "")))
+        stuck = sorted((ts, word) for word, (result, ts) in last.items() if result == "unknown")
+        words = [word for _, word in stuck]
+        return words[:limit] if limit else words
