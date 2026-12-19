@@ -1415,6 +1415,19 @@ def main() -> None:
                     word = line.strip()
                     if word and word.lower() not in {w.lower() for w in chosen}:
                         chosen.append(word)
+                # 「词典里查不到」只标出来，不替人删：形近词 / 读错一个字母最容易落在这里，
+                # 但真词也有查不到的时候（生僻词、专有名词），静默删掉等于替他做决定。
+                lex = _lexicon()
+                if lex.available:
+                    unknown = [w for w in chosen if not lex.is_word(w)]
+                    if unknown:
+                        st.caption(
+                            f"⚠️ 这 {len(unknown)} 个词本地词典（{len(lex):,} 词）里查不到，"
+                            "多半是读错或混进来的噪音："
+                            + "、".join(f"`{w}`" for w in unknown[:8])
+                            + ("…" if len(unknown) > 8 else "")
+                            + "。**只标出来，不替你删**——不像你要背的就删掉那行，字母错了直接改。"
+                        )
                 # 按钮说清是「追加」：不覆盖已经贴的那些词
                 try:
                     had = len(importer.parse_pasted(words_text)[0]) if words_text.strip() else 0
@@ -1489,6 +1502,15 @@ def main() -> None:
                 preview, dropped = [], []
             if preview:
                 st.caption(f"解析出 {len(preview)} 个词：" + "、".join(preview))
+                lex = _lexicon()
+                if lex.available:
+                    unknown = [w for w in preview if not lex.is_word(w)]
+                    if unknown:
+                        st.caption(
+                            f"⚠️ 其中 {len(unknown)} 个词本地词典里查不到（拼错？）："
+                            + "、".join(f"`{w}`" for w in unknown[:8])
+                            + ("…" if len(unknown) > 8 else "")
+                        )
                 group_hint = chunks.describe(chunks.split_words(preview, chunk_size or 0))
                 if group_hint:
                     st.caption(
