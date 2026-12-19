@@ -17,3 +17,9 @@ ECDICT 以 **MIT License** 发布（Copyright (c) 2017 Linwei），其 `LICENSE`
   `exchange` 中以 `0:` 开头的项 → `lemma`；清洗规则见脚本里的 `_PHON_REPLACE` 与词条过滤。
 - 生成物与本声明一同再分发时，请保留本文件与 ECDICT 的 MIT 版权声明。
 - 四六级/考研等考试标签（`tag` 字段）未写入 `lexicon.json`，如需使用请同样注明来自 ECDICT。
+  本项目把这一列单独抽成了 `data/lexicon/tags.json`（`tools/build_tags.py`），它是 ECDICT 的衍生数据，
+  随 MIT 一并分发，再分发时同样保留本文件与版权声明。
+- `data/lexicon/freq.json`（`tools/build_freq.py`）取自 ECDICT 的 `bnc`、`frq` 两列，同理属于衍生数据。
+  说明一点边界：这两列是 BNC / COCA 语料的**统计结果**（词的排名），本项目只把它当作
+  「这个词有多常见」的数值使用——本地算比例、界面显示百分比，不分发语料原文、不提供语料检索。
+  语料本身的条款与 MIT 不是一回事，这个区别留在这里，免得以后有人以为 MIT 覆盖了全部来源。
