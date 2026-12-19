@@ -56,6 +56,22 @@ output = 8.0
 cache_hit = 0.4
 note = "输入 ≤256K 档"
 
+# 读图三档（2026-12-18 核对百炼价目页，北京区；Batch 接口是半价，这里不填）
+[price."qwen-vl-ocr"]
+input = 0.3
+output = 0.5
+note = "专做 OCR / 文档解析；当前等同 qwen-vl-ocr-2025-11-20，不支持 cache 与结构化输出"
+
+[price."qwen3.5-ocr"]
+input = 0.5
+output = 2.0
+note = "更强的文档与卡证抽取；只吃图像输入，上下文 49k——手写、拍歪时的备选"
+
+[price."qwen3-vl-8b-instruct"]
+input = 0.5
+output = 2.0
+note = "通用视觉理解，能按 prompt 直接出结构化结果；OCR 认不准时的备选"
+
 [price."Qwen/Qwen3-8B"]
 input = 0
 output = 0

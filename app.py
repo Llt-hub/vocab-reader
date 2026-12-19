@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import html
+import hashlib
 import os
 import re
 import subprocess
@@ -23,7 +24,7 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import (chunks, cli, candidates, config, highlight, hosted, importer, lexicon, paths,
+from src import (chunks, cli, candidates, config, highlight, hosted, importer, lexicon, ocr, paths,
                  pricing, records, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
@@ -197,6 +198,17 @@ def _catalog_models() -> dict[str, str]:
     return out
 
 
+def _shot_cost(cost: float | None) -> str:
+    """读图这一次花了多少。一次读图约 0.08 分，按元写会变成「0.0008 元」，读不出量级。"""
+    if cost is None:
+        return "—"
+    if cost == 0:
+        return "免费"
+    if cost >= 0.01:
+        return pricing.format_yuan(cost)
+    return f"{cost * 100:.2f} 分"
+
+
 def _short_money(model: str) -> str:
     """选择器里用的极短价格标签。"""
     measured = MEASURED_PER_ARTICLE.get(model)
@@ -267,6 +279,26 @@ TRANSLATE_STATE = "translations"
 TRANSLATE_HIDDEN = "translations_hidden"
 # 整篇一次翻失败时的说明（模型没按段返回时，整块文本放在这里，不硬塞进某一段）
 WHOLE_NOTE = "translation_whole_note"
+
+
+# 读图的结果挂在会话里，键控的是「这张图的指纹」：同一张图只读一次。
+# 不加这道闸的话，上传一次图之后每次 rerun（哪怕只是拖一下滑条）都会再花一次钱。
+OCR_DIGEST = "shot_digest"
+OCR_RESULT = "shot_result"
+
+
+@st.cache_resource(show_spinner=False)
+def _ocr_reader(provider: str, model: str):
+    """读图用的后端：地址和密钥跟生成共用，只把模型名换成视觉那一档。
+
+    不复用 `_translator`：它缓存的是文本模型的后端，模型名不同，缓存键也不同，
+    分开写比塞一个参数进去更不容易搞错。
+    """
+    try:
+        cfg = cli.resolve_config(config.BACKEND_AUTO, provider=provider, model=model)
+        return ocr.ocr_backend(cfg), ""
+    except cli.CliError as exc:
+        return None, str(exc)
 
 
 @st.cache_resource(show_spinner=False)
@@ -1212,6 +1244,67 @@ def main() -> None:
         def _fill_sample() -> None:
             # 回调在脚本重跑之前执行，这时给带 key 的控件赋值是安全的
             st.session_state["words"] = SAMPLE
+
+        def _fill_words(text: str) -> None:
+            st.session_state["words"] = text
+
+        # 截图入口：背单词的人手里是纸质书、是背词 App 的屏幕，不是一段能复制的文本。
+        # 只负责「读出来、摆给你看、你点头才填进去」——绝不自动覆盖你已经贴了的东西。
+        shot = st.file_uploader(
+            "或者传一张截图 / 拍一张",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="shot",
+            help="背词 App 的生词本、课本上的一页、手写笔记都能试。"
+            "只读出英文单词，序号、音标、词性、中文释义都不进词表。",
+        )
+        if shot is not None:
+            data = shot.getvalue()
+            digest = hashlib.sha256(data).hexdigest()
+            if st.session_state.get(OCR_DIGEST) != digest:
+                reader, why = _ocr_reader(provider, model)
+                if reader is None:
+                    st.error(f"读图没法开始：{why}")
+                else:
+                    with st.spinner("正在读图…"):
+                        got = ocr.read_words(data, backend=reader)
+                    _log(
+                        "OCR",
+                        who=_visitor()[:6],
+                        ok=got.ok,
+                        words=len(got.words),
+                        secs=round(got.elapsed, 1),
+                    )
+                    st.session_state[OCR_DIGEST] = digest
+                    st.session_state[OCR_RESULT] = got
+
+            got = st.session_state.get(OCR_RESULT)
+            if isinstance(got, ocr.ImageRead):
+                if got.ok and got.words:
+                    st.success(
+                        f"读出 {len(got.words)} 个词 · 用时 {got.elapsed:.1f} 秒 · "
+                        f"约 {_shot_cost(got.cost)}"
+                    )
+                    # 已经填进上面的框之后就不再复述一遍词表：那时框里就是它，重复两遍更乱
+                    if [w.strip() for w in words_text.splitlines() if w.strip()] != got.words:
+                        st.caption("、".join(got.words))
+                    st.button(
+                        "用这 %d 个词填进上面的框" % len(got.words),
+                        on_click=_fill_words,
+                        args=("\n".join(got.words),),
+                        use_container_width=True,
+                    )
+                else:
+                    st.warning(got.message)
+                    st.caption(
+                        "读图走的是千问的视觉模型（qwen-vl-ocr），换成别家 provider 就走不通；"
+                        "这条不通时用上面的粘贴框即可，功能一样。"
+                    )
+                if got.dropped:
+                    st.caption(
+                        f"另有 {len(got.dropped)} 条没当成目标词（词组、纯中文、页码之类）："
+                        + "；".join(d.describe() for d in got.dropped[:3])
+                        + ("…" if len(got.dropped) > 3 else "")
+                    )
 
         col1, col2 = st.columns([1, 1])
         with col1:
