@@ -877,14 +877,19 @@ DIFFICULTY_HELP = (
     "两个数不是一个东西：词频是绝对刻度（对谁都成立的难度），考试标签是解释层（对备考的人意味着什么）。\n\n"
     "分母是这篇的全部词，含 the / and 这类功能词——换个停用词表就换一个数，跨版本没法比，所以不做过滤。\n\n"
     "纯本地计算：0 请求、0 花费，不进 prompt、不影响覆盖率，也不写进落盘记录。"
+    "历史页那行是按「现在」这份词库重算的，不是生成当时的快照——词库升级后旧文的数值会跟着更新，"
+    "这样跨版本才可比，也不会因为当年口径不同而出现两套数。"
 )
 
 
-def _difficulty_line(text: str) -> None:
+def _difficulty_line(text: str, *, with_help: bool = True) -> None:
     """正文下面那行「5000 词外 x% · 四级 y% · 六级 z%」。
 
     指标只用来评估，不回流生成（`04` §14.3）：这里只读正文，改不了正文。
     标签与词频索引都缺失时整行不出现，不显示「0%」这种吓人的假数。
+
+    `with_help=False` 给历史页用：口径说明在结果页已经出现过一次，历史页再挂一个 `?`
+    在 390px 上会被挤到第三行，一个人孤零零地站在左下角（实测过）。
     """
     tags = lexicon.exam_tags()
     ranks = lexicon.freq_ranks()
@@ -901,7 +906,8 @@ def _difficulty_line(text: str) -> None:
         bits.append(f"六级 {d.ratios['cet6']:.0%}")
         if not d.freq_available and d.ratios["unknown"] >= 0.005:
             bits.append(f"词库未收录 {d.ratios['unknown']:.0%}")
-    st.caption("难度：" + " · ".join(bits) + f"（{d.tokens}词）", help=DIFFICULTY_HELP)
+    line = "难度：" + " · ".join(bits) + f"（{d.tokens}词）"
+    st.caption(line, help=DIFFICULTY_HELP if with_help else None)
 
 
 def _show_gloss(words: list[str]) -> None:
@@ -967,7 +973,13 @@ def _history_tab() -> None:
             if meta.missed:
                 label += f" · 缺 {len(meta.missed)}"
             with st.expander(label):
-                st.markdown(records.body(meta.text))
+                plain = records.body(meta.text)
+                st.markdown(plain)
+                # 历史页也报难度：不读落盘字段而是就地重算，
+                # 这样 117 篇旧记录不用回填，口径也永久只有一套（见 DIFFICULTY_HELP 末段）。
+                # 用的是 records.article（只要 `## 正文` 那段），因为 body 里还带着「词表：…」，
+                # 那批目标词正是分子，混进分母会让这里比结果页高出一截。
+                _difficulty_line(records.article(meta.text), with_help=False)
                 st.download_button(
                     "下载这一篇",
                     data=meta.text,

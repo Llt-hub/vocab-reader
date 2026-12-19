@@ -139,3 +139,17 @@ def body(text: str) -> str:
     if lines and lines[0].startswith("# "):
         lines = lines[1:]
     return "\n".join(lines).strip()
+
+
+def article(text: str) -> str:
+    """只取 `## 正文` 下面那段英文，用来算难度。
+
+    `body()` 会连「词表：abandon, ambiguous, ...」一起留下——那 17 个目标词本身就是
+    难度指标的分子（它们多半在 5000 词外），混进分母会让历史页的数字比结果页高，
+    同一篇文章在两个地方显示两套数。所以这里切到 `## 正文` 之后再算。
+    没有这个标记的旧记录退回 `body()`：宁可数偏，也不要整行不显示。
+    """
+    mark = re.search(r"^##+ *正文 *$", text, re.MULTILINE)
+    if not mark:
+        return body(text)
+    return text[mark.end():].strip()

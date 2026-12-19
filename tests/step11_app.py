@@ -382,6 +382,40 @@ def main() -> int:
     else:
         print("  [ok] 历史页有搜索框与折叠（本机暂无记录，跳过搜索断言）")
 
+    print("8b) 历史页也报难度，且只算「## 正文」那段（不含「词表：…」）")
+    from src import difficulty as diff  # noqa: E402
+    from src import lexicon as lexmod  # noqa: E402
+    from src import records as rec  # noqa: E402
+
+    paths.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
+    sample = (
+        "# 2026-01-01 · 3 词 · AUTO\n\n"
+        "- 来源：测试\n- 覆盖率：100%（3/3）\n- 缺失词：无\n"
+        "- 词表：abandon, ambiguous, coherent\n\n"
+        "## 正文\n\n"
+        "The cat sat on the mat. A dog ran in the park and saw a bird. "
+        "We read a book and ate some rice. It was a good day for all of us.\n"
+    )
+    (paths.RECORDS_DIR / "20260101-090000.md").write_text(sample, encoding="utf-8")
+    art = rec.article(sample)
+    # 对照组：body() 会留着「词表：abandon…」，那三个词正是分子，混进分母就偏高
+    assert "abandon" in rec.body(sample), rec.body(sample)[:120]
+    assert "abandon" not in art and "正文" not in art, art[:80]
+
+    at6 = new_app()
+    caps = [str(c.value) for c in at6.caption]
+    got = [c for c in caps if c.startswith("难度：")]
+    assert len(got) >= 2, f"结果页与历史页各该有一条难度行，实际 {got}"
+    d = diff.profile(
+        art,
+        lex=lexmod.load(allow_nltk=False),
+        tags=lexmod.exam_tags(),
+        ranks=lexmod.freq_ranks(),
+    )
+    want = f"（{d.tokens}词）"
+    assert any(want in c for c in got), (want, got)
+    print(f"  [ok] 历史页难度行 = 「{got[-1]}」，分母 {d.tokens} 词（词表三词没混进来）")
+
     print("9) 模型选择器：说清「配置里的默认」是谁，价格随选中的模型变")
     use_secrets(MULTI_SECRETS)
     at5 = new_app()
