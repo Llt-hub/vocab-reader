@@ -961,8 +961,223 @@ def _show_gloss(words: list[str]) -> None:
 # ---------- 历史 ----------
 HISTORY_LIMIT = 50
 
+# 生词本（V0.7.48）：勾选状态与「复制成词表」的临时文本。挂在 session_state 上，
+# 不落盘——勾选是这一屏的动作，关掉页面就该没了；真正记住的是事件流水。
+PICK_PREFIX = "pick"
+PICK_COPY = "pick_copy"
+PICK_FLASH = "pick_flash"
 
-def _history_tab() -> None:
+# 生词本在窄屏上默认把每一列堆成一整行，18 个词要滚三屏。
+# 只在自己这几组容器里（class 前缀 st-key-pickgrid-）折回两列，别的页面不受影响。
+_PICK_CSS = """
+<style>
+@media (max-width: 640px) {
+  [class*="st-key-pickgrid-"] [data-testid="stHorizontalBlock"] {
+    flex-direction: row !important;
+    flex-wrap: wrap;
+  }
+  [class*="st-key-pickgrid-"] [data-testid="stHorizontalBlock"] > div {
+    flex: 1 1 46% !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+  [class*="st-key-pickgrid-"] [data-testid="stCheckbox"] p {
+    font-size: 0.92rem !important;
+  }
+}
+</style>
+"""
+
+
+def _pick_key(day: str, word: str) -> str:
+    """一个词在某一天的勾选框 key。带上日期：同一个词换一天还能单独勾。"""
+    return f"{PICK_PREFIX}-{day}-{word}"
+
+
+def _picked_words(byday: dict[str, list[str]]) -> list[str]:
+    """当前勾中的词，顺序跟页面上一致：日期从近到远，同一天按字母序。"""
+    out: list[str] = []
+    for day in sorted(byday, reverse=True):
+        for word in byday[day]:
+            if st.session_state.get(_pick_key(day, word)):
+                out.append(word)
+    return out
+
+
+def _toggle_day(day: str, words: list[str]) -> None:
+    """「全选这天 / 取消这天」。
+
+    做成一键全选是因为这是个回溯动作：那天标了一堆「忘了」，事后想整批补一遍，
+    一个个点十几下没人愿意。按钮字面随状态变，点之前就知道会发生什么。
+    """
+    keys = [_pick_key(day, word) for word in words]
+    target = not all(st.session_state.get(key) for key in keys)
+    for key in keys:
+        st.session_state[key] = target
+
+
+def _master_words(words: list[str]) -> None:
+    """把勾中的词标成「已掌握」：补一条 known 事件，它们就从生词本和累计生词里消失。
+
+    不删、不改任何历史：流水只追加（03 §6.5），标错了再背一次标「忘了」就能翻回来。
+    batch_id 写 `history`——批次表里没有这一行，别处按 batch_id 过滤时自然当它不存在。
+    """
+    log = study.EventLog()
+    for word in words:
+        try:
+            log.append(word, "history", result="known")
+        except (OSError, ValueError):
+            pass
+    st.session_state[PICK_FLASH] = f"已把这 {len(words)} 个词标成掌握，它们不会再出现。"
+    st.session_state[LS_DIRTY] = True
+
+
+def _start_picked(words: list[str]) -> None:
+    """把勾中的词原样排成下一批。不插到期词、不补新词——勾选本身就是人的决定。"""
+    _study_start(words, len(words), book="history", exact=True)
+    st.session_state[PICK_FLASH] = (
+        f"下一批就是这 {len(words)} 个词，切到「背单词」标签就能开始。"
+    )
+
+
+def _review_book(
+    *,
+    provider: str,
+    model: str,
+    level: str,
+    genre: str,
+    min_coverage: float,
+    chunk_size: int | None,
+    on_hosted: bool,
+    visitor: str,
+    limit: int,
+) -> None:
+    """历史页顶部的生词本（V0.7.48）：按天翻、单选、全选当天、四种用法。
+
+    数据全在 `data/study/events.jsonl`，不新增存储：每个词取最后一条事件，
+    「最后一条还是忘了」的按它那一天归堆（`EventLog.unknown_by_day`）。
+    """
+    byday = study.EventLog().unknown_by_day()
+    total = sum(len(words) for words in byday.values())
+    if not total:
+        st.caption(
+            "生词本是空的。背单词时标「忘了」的词会按天归到这里，"
+            "标过「想起 / 秒答 / 吃力」的不会进来。"
+        )
+        return
+
+    days = sorted(byday, reverse=True)
+    with st.expander(f"生词本 · {total} 个词还没想起来（跨 {len(days)} 天）", expanded=False):
+        st.markdown(_PICK_CSS, unsafe_allow_html=True)
+        st.caption(
+            "按你**最后一次**标「忘了」的那一天归堆，一个词只出现一次，"
+            "所以标成掌握它就彻底不在这里了。"
+        )
+        years = sorted({day[:4] for day in days}, reverse=True)
+        months = sorted({day[5:7] for day in days}, reverse=True)
+        c1, c2 = st.columns(2)
+        year = c1.selectbox("年", years, key="pick-year")
+        month = c2.selectbox("月", months, format_func=lambda m: f"{int(m)} 月", key="pick-month")
+        picked_month = [day for day in days if day[:4] == year and day[5:7] == month]
+        if not picked_month:
+            st.caption(f"{year} 年 {int(month)} 月没有生词。")
+
+        for day in picked_month:
+            words = byday[day]
+            keys = [_pick_key(day, word) for word in words]
+            how_many = sum(1 for key in keys if st.session_state.get(key))
+            title = f"**{int(day[5:7])} 月 {int(day[8:10])} 日** · {len(words)} 个"
+            if how_many:
+                title += f" · 选了 {how_many} 个"
+            st.markdown(title)
+            st.button(
+                f"取消这天的 {len(words)} 个" if how_many == len(words) else f"全选这天的 {len(words)} 个",
+                key=f"day-{day}",
+                use_container_width=True,
+                on_click=_toggle_day,
+                args=(day, words),
+            )
+            with st.container(key=f"pickgrid-{day}"):
+                cols = st.columns(min(3, len(words)))
+                for index, word in enumerate(words):
+                    cols[index % len(cols)].checkbox(word, key=_pick_key(day, word))
+
+        picked = _picked_words(byday)
+        st.divider()
+        if not picked:
+            st.caption("勾几个词，这里会出现四种用法：排成下一批、标成掌握、拿去生成、复制走。")
+            return
+        shown = "、".join(picked[:6])
+        if len(picked) > 6:
+            shown += f" 等 {len(picked)} 个"
+        st.caption(f"已选 {len(picked)} 个：{shown}")
+        d1, d2 = st.columns(2)
+        d1.button(
+            f"用这 {len(picked)} 个词排成下一批",
+            use_container_width=True,
+            on_click=_start_picked,
+            args=(picked,),
+            help="原样排成一批，不加新词、不换词；切到「背单词」标签开始。",
+        )
+        d2.button(
+            "标记为已掌握",
+            use_container_width=True,
+            on_click=_master_words,
+            args=(picked,),
+            help="补一条「想起来了」：不再出现在生词本和累计生词里。历史不会被删。",
+        )
+        d3, d4 = st.columns(2)
+        go = d3.button(
+            f"用这 {len(picked)} 个词生成文章",
+            use_container_width=True,
+            disabled=len(picked) < 3,
+            help="低于 3 个词撑不起覆盖率，所以先禁用。会花一次模型额度。",
+        )
+        copied = d4.button("复制成词表", use_container_width=True)
+
+        if copied:
+            st.session_state[PICK_COPY] = ", ".join(picked)
+        text = st.session_state.get(PICK_COPY)
+        if text and text != ", ".join(picked):
+            # 选择变了，旧的复制内容就该退场，免得复制到一批对不上的词
+            st.session_state.pop(PICK_COPY, None)
+            text = None
+        if text:
+            st.code(text, language=None)
+
+        if go:
+            with st.spinner(f"正在用 {len(picked)} 个词生成文章…"):
+                out = _study_generate(
+                    picked,
+                    provider=provider,
+                    model=model,
+                    level=level,
+                    genre=genre,
+                    min_coverage=min_coverage,
+                    chunk_size=chunk_size,
+                    on_hosted=on_hosted,
+                    visitor=visitor,
+                    limit=limit,
+                )
+            if out is not None:
+                st.session_state[PICK_FLASH] = (
+                    f"生成好了：{Path(out[1]).name}，就在下面的文章列表里。"
+                )
+                st.rerun()
+
+
+def _history_tab(
+    *,
+    provider: str = "",
+    model: str = "",
+    level: str = "",
+    genre: str = "",
+    min_coverage: float = 0.0,
+    chunk_size: int | None = None,
+    on_hosted: bool = False,
+    visitor: str = "",
+    limit: int = 0,
+) -> None:
     if ON_HOSTED:
         # 托管站点上所有访客共用一个容器，磁盘里混着别人贴的词表；
         # 而且容器一重启就清空，这份「历史」既不可靠也不该给外人看。
@@ -971,6 +1186,24 @@ def _history_tab() -> None:
             "生成完点「下载这篇（Markdown）」存到本地；想要完整历史，clone 下来在本机跑。"
         )
         return
+    flash = st.session_state.pop(PICK_FLASH, None)
+    if flash:
+        st.success(flash)
+
+    # 生词本先画：它跟「有没有生成过文章」无关，新装的库也该能看
+    _review_book(
+        provider=provider,
+        model=model,
+        level=level,
+        genre=genre,
+        min_coverage=min_coverage,
+        chunk_size=chunk_size,
+        on_hosted=on_hosted,
+        visitor=visitor,
+        limit=limit,
+    )
+    st.divider()
+
     folder = paths.RECORDS_DIR
     metas = records.scan(folder)
     if not metas:
@@ -1070,7 +1303,7 @@ def _study_books() -> dict[str, study.Wordbook]:
     return out
 
 
-def _study_start(pool: list[str], n: int, book: str = "") -> None:
+def _study_start(pool: list[str], n: int, book: str = "", exact: bool = False) -> None:
     """开一批：先插今天到期的复习词，剩下的名额给新词。
 
     为什么到期词要占名额（V0.7.46）：不清掉到期的词，它们会一直排在队尾，
@@ -1078,20 +1311,29 @@ def _study_start(pool: list[str], n: int, book: str = "") -> None:
     为什么只占一半：占满的话某个词背得越多越见不到新词，学习曲线会停在那里。
     只占一半，剩下的一半永远留给没见过的词，这才是「学和复习同时在动」。
 
+    `exact=True` 是给「历史 → 生词本 → 排成下一批」用的（V0.7.48）：那批词是人一个个
+    勾出来的，「再插到期词 / 再随机挑」都会违背他的选择，所以原样照用、一个不换。
+
     批次本身要落盘（V0.7.42）：事件流水只有「标了什么」，不足以在刷新后接上
     「这一批本来是哪几个词、下一个是谁」。写失败不该让背词开始不了，所以吞掉异常。
     """
     log = study.EventLog()
-    pool_set = set(pool)
-    due_now = [word for word, _when in schedule.due_words(log.read_all()) if word in pool_set]
-    cap = min(len(due_now), max(1, n // 2))  # 「到期最多占一半」，一个名额时也给一个
-    due_picked = due_now[:cap]
-    due_set = set(due_picked)
-    words = due_picked + study.pick_batch(
-        [w for w in pool if w not in due_set],
-        n - len(due_picked),
-        summary=log.summarize(),
-    )
+    if exact:
+        words = list(dict.fromkeys(w for w in pool if w))
+        due_picked: list[str] = []
+        if not words:
+            return
+    else:
+        pool_set = set(pool)
+        due_now = [word for word, _when in schedule.due_words(log.read_all()) if word in pool_set]
+        cap = min(len(due_now), max(1, n // 2))  # 「到期最多占一半」，一个名额时也给一个
+        due_picked = due_now[:cap]
+        due_set = set(due_picked)
+        words = due_picked + study.pick_batch(
+            [w for w in pool if w not in due_set],
+            n - len(due_picked),
+            summary=log.summarize(),
+        )
     batch_id = study.new_batch_id()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
     st.session_state[STUDY_BATCH] = {
@@ -2424,7 +2666,17 @@ def main() -> None:
         )
 
     with tab_history:
-        _history_tab()
+        _history_tab(
+            provider=provider,
+            model=model,
+            level=LEVEL_OPTIONS[level_label],
+            genre=genre,
+            min_coverage=min_coverage,
+            chunk_size=chunk_size,
+            on_hosted=on_hosted,
+            visitor=visitor,
+            limit=limit,
+        )
 
 
 _relaunch_in_streamlit()

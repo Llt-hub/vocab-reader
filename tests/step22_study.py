@@ -238,6 +238,31 @@ def main() -> int:
         assert log.read_all() == [], "报错的那两次不能留下半行"
     print("  [ok] 空词 / 非 known-unknown 都被拒绝")
 
+    print("8e) EventLog.unknown_by_day：生词本按「最后一次标忘了」那天归堆")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "events.jsonl"
+        log = study.EventLog(path)
+        # 同一个词连背三天都忘了：只该出现在最后一天，不能三行各来一次
+        log.append("abandon", "b1", result="unknown", ts="2026-12-18T21:00:00+08:00")
+        log.append("abandon", "b2", result="unknown", ts="2026-12-19T09:00:00+08:00")
+        log.append("abandon", "b3", result="unknown", ts="2026-12-20T08:30:00+08:00")
+        # 后来标了认识 → 从生词本消失（跟 pending() 一个口径）
+        log.append("naive", "b1", result="unknown", ts="2026-12-18T21:05:00+08:00")
+        log.append("naive", "b4", result="known", ts="2026-12-19T10:00:00+08:00")
+        # 非 unknown 从不进生词本
+        log.append("coherent", "b2", result="hard", ts="2026-12-19T09:10:00+08:00")
+        # 日期取时间戳前 10 位 = 本地日期（流水按 +08:00 写）
+        log.append("genuine", "b5", result="unknown", ts="2026-12-20T23:59:59+08:00")
+        byday = log.unknown_by_day()
+        assert byday == {"2026-12-20": ["abandon", "genuine"]}, byday
+        assert sorted(byday) == ["2026-12-20"]
+        assert study.EventLog(Path(tmp) / "none.jsonl").unknown_by_day() == {}
+        # 标成掌握后整组清空（历史页「标记为已掌握」走的就是这条）
+        log.append("abandon", "history", result="known", ts="2026-12-20T12:00:00+08:00")
+        log.append("genuine", "history", result="known", ts="2026-12-20T12:00:01+08:00")
+        assert log.unknown_by_day() == {}
+    print("  [ok] 一个词只归最后一天 / 标认识即出册 / hard 不进册 / 清空后为空")
+
     print("10) build_wordbook：剔除清单生效，且规则过期能被发现")
     tagged = ["abandon", "coherent", "france", "reservior", "reservoir", "abandon"]
     words = {"abandon", "coherent", "france", "reservior", "reservoir"}

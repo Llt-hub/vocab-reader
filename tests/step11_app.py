@@ -812,6 +812,64 @@ def main() -> int:
     assert any(f"用累计 {len(stuck_all)} 个生词生成" in lab for lab in labels), labels
     print(f"  [ok] 勾上之后回到 {len(stuck_all)} 个")
 
+    print("19) 历史 → 生词本：按天归堆、全选当天、标成掌握、排成下一批（V0.7.48）")
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    now = datetime.now().astimezone()
+    today = now.date().isoformat()
+    yesterday = (now.date() - timedelta(days=1)).isoformat()
+    today_words = ["abandon", "ability", "abnormal"]
+    seed_log2 = studymod.EventLog()
+    for word in ["coherent", "genuine"]:
+        seed_log2.append(word, "b-y", result="unknown", ts=f"{yesterday}T21:00:00+08:00")
+    for word in today_words:
+        seed_log2.append(word, "b-t", result="unknown", ts=f"{today}T09:00:00+08:00")
+    seed_log2.append("naive", "b-t", result="known", ts=f"{today}T09:10:00+08:00")
+    # 昨天忘了、今天秒答：生词本里不该还留着它（口径跟 pending() 一致）
+    seed_log2.append("tentative", "b-y", result="unknown", ts=f"{yesterday}T20:00:00+08:00")
+    seed_log2.append("tentative", "b-t", result="easy", ts=f"{today}T09:20:00+08:00")
+
+    at19 = new_app()
+    assert not at19.exception, at19.exception
+    books = [e.label for e in at19.expander]
+    assert "生词本 · 5 个词还没想起来（跨 2 天）" in books, books
+    assert "生词本 · 6 个" not in "".join(books), "标过秒答的词不该还在生词本里"
+
+    key19 = f"pick-{today}-abandon"
+    [c for c in at19.checkbox if c.key == key19][0].set_value(True).run()
+    assert not at19.exception, at19.exception
+    assert "已选 1 个" in texts(at19)
+    labels19 = [str(b.label) for b in at19.button]
+    assert any("用这 1 个词排成下一批" in lab for lab in labels19), labels19
+    assert any(lab == "标记为已掌握" for lab in labels19), labels19
+    print("  [ok] 5 个词分 2 天归堆；勾一个就冒出四种用法")
+
+    [b for b in at19.button if str(b.label) == "全选这天的 3 个"][0].click().run()
+    assert not at19.exception, at19.exception
+    assert "已选 3 个" in texts(at19), texts(at19)[:600]
+    assert any(str(b.label) == "取消这天的 3 个" for b in at19.button), "全选中后按钮该变成取消"
+    print("  [ok] 一键全选当天 3 个，按钮自解释地变成「取消」")
+
+    [b for b in at19.button if str(b.label) == "复制成词表"][0].click().run()
+    assert not at19.exception, at19.exception
+    assert len(at19.code) == 1, [c.value for c in at19.code]
+    assert at19.code[0].value == "abandon, ability, abnormal", at19.code[0].value
+    print(f"  [ok] 复制成词表：{at19.code[0].value}")
+
+    [b for b in at19.button if str(b.label).startswith("用这 3 个词排成下一批")][0].click().run()
+    batch19 = at19.session_state.get("study_batch")
+    assert batch19 and batch19["words"] == today_words, batch19
+    assert "下一批就是这 3 个词" in texts(at19), "点了要明确告诉人切到背单词标签"
+    print(f"  [ok] 原样排成下一批：{batch19['words']}（不补新词、不换词）")
+
+    [b for b in at19.button if str(b.label) == "标记为已掌握"][0].click().run()
+    assert not at19.exception, at19.exception
+    books = [e.label for e in at19.expander]
+    assert "生词本 · 2 个词还没想起来（跨 1 天）" in books, books
+    assert not studymod.EventLog().unknown_by_day().get(today), "标成掌握后当天不该还有词"
+    print("  [ok] 标成掌握：5 → 2，历史一条不删")
+
     print("\n全部通过")
     return 0
 
