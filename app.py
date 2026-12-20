@@ -1030,6 +1030,12 @@ STUDY_AUTO_N = "study_auto_n"
 # 「我刚点了再来一批」的标记（V0.7.42）：不设它的话，重置后渲染时会立刻把上一批接回来，
 # 用户点「再来一批」等于没点。
 STUDY_SKIP_RESTORE = "study_skip_restore"
+# 被「再来一批」点名丢掉的那一批 id（V0.7.47）。比上面那个标记更强：上面那个只活一次重跑，
+# 而浏览器备份组件自己会再触发一次重跑，第二次就把它接回来了（见 `_study_drop_dismissed`）。
+STUDY_DISMISSED = "study_dismissed"
+# 「也带上以前文章里用过的生词」（V0.7.47）。默认不勾：已经写进文章的词，不该再被算进
+# 下一次的「累计生词」里——那会让池子只增不减，越背越像在还债。
+STUDY_CARRY_USED = "study_carry_used"
 
 # 浏览器备份（V0.7.43）：进度镜像到用户自己的 localStorage，容器被重建也能救回来。
 # 服务端文件按 6 小时续，备份放宽到 24 小时——「第二天回来还在」正是要它的理由，
@@ -1098,6 +1104,8 @@ def _study_start(pool: list[str], n: int, book: str = "") -> None:
     }
     st.session_state[STUDY_REVEAL] = False
     st.session_state.pop(STUDY_SKIP_RESTORE, None)
+    st.session_state.pop(STUDY_DISMISSED, None)  # 开了新批次，之前「不要的那批」就不再拦着
+    st.session_state.pop(STUDY_CARRY_USED, None)  # 新一批重新从「不带用过的」开始
     st.session_state.pop("regen_arm", None)  # 新一批要重新确认「会再花一次钱」
     try:
         study.BatchLog().start(batch_id, words, book=book, ts=started_at)
@@ -1200,7 +1208,7 @@ def _study_recover() -> dict | None:
     回灌的意义：救回来之后，后面所有逻辑（累计生词、下一批优先出难词）都能照旧读文件，
     不必到处加「浏览器里还有一份」的分支。
     """
-    batch = _study_restore()
+    batch = _study_drop_dismissed(_study_restore())
     if batch:
         return batch
 
@@ -1236,16 +1244,35 @@ def _study_recover() -> dict | None:
             )
     except (OSError, ValueError):
         return None
-    return _study_restore(ttl_hours=BROWSER_TTL_HOURS)
+    return _study_drop_dismissed(_study_restore(ttl_hours=BROWSER_TTL_HOURS))
+
+
+def _study_drop_dismissed(batch: dict | None) -> dict | None:
+    """「再来一批」点名不要的那一批，就算服务端 / 浏览器里还躺着，也别接回来。
+
+    V0.7.47 修的：原来只靠一个一次性的 `STUDY_SKIP_RESTORE` 标记，第一次重跑把它弹掉，
+    接着浏览器备份组件又触发一次重跑——这一跑标记已经没了，`_study_restore` 把刚丢掉的批次
+    原样接回来，用户看到的就是「点了『再来一批』没反应，得点第二次」。
+    改成记住那一批的 id：不管中间重跑几次，只要还是同一批就不恢复；开了新批次才清掉。
+    """
+    if not batch:
+        return None
+    if str(batch.get("id")) == str(st.session_state.get(STUDY_DISMISSED) or ""):
+        return None
+    return batch
 
 
 def _study_reset() -> None:
-    """「再来一批」：清掉当前批次，并且明确告诉下一次渲染「别把旧的接回来」。"""
+    """「再来一批」：清掉当前批次，并且记下「这一批我不要了」。"""
+    batch = st.session_state.get(STUDY_BATCH) or {}
+    if batch.get("id"):
+        st.session_state[STUDY_DISMISSED] = batch["id"]
     st.session_state.pop(STUDY_BATCH, None)
     st.session_state[STUDY_REVEAL] = False
     st.session_state[STUDY_SKIP_RESTORE] = True
     st.session_state[LS_DIRTY] = True  # 备份里也把当前批次置空，否则重开又接回来
     st.session_state.pop("regen_arm", None)
+    st.session_state.pop(STUDY_CARRY_USED, None)
 
 
 def _study_reveal() -> None:
@@ -1276,6 +1303,25 @@ def _record_when(name: str) -> str:
     except OSError:
         return ""
     return meta.when() if meta else ""
+
+
+def _study_used_words() -> list[str]:
+    """已经写进过文章的单词（去重、按首次出现的顺序）。
+
+    只认 `record` 有值的批次行——那行确实生成过文章；`record_words` 是当时带进去的词。
+    这一条是为了「累计生词」不再只增不减（V0.7.47）：用过的不删，只是默认不参与。
+    """
+    seen: dict[str, None] = {}
+    try:
+        rows = study.BatchLog().read_all()
+    except (OSError, ValueError):
+        rows = []
+    for row in rows:
+        if not row.get("record"):
+            continue
+        for word in row.get("record_words") or []:
+            seen.setdefault(str(word), None)
+    return list(seen)
 
 
 def _study_counts(counts: dict[str, int]) -> str:
@@ -1499,23 +1545,43 @@ def _study_tab(
 
             # 「忘了」是累计的（V0.7.41）：生词跨批次攒着，攒到够一篇文章再生成。
             # 按词去重——第二轮又背到第一轮那个词，池子里还是一个。
+            #
+            # V0.7.47 加一条：**已经写进过文章的词默认不再带**。原来池子只增不减，
+            # 背了三轮之后点生成，第二篇里全是第一篇的老词——用户的原话是
+            # 「这不行」。用过的词仍然记着（「历史」里能翻到），只是默认不参与；
+            # 想再带回来，界面上有开关，勾不勾由人决定。
             auto_n = int(st.session_state.get(STUDY_AUTO_N, STUDY_AUTO_DEFAULT))
-            stuck = log.pending()
+            stuck_all = log.pending()
+            used = set(_study_used_words())
+            stuck_fresh = [w for w in stuck_all if w not in used]
+            used_left = len(stuck_all) - len(stuck_fresh)
+            carry = False
+            if used_left:
+                carry = st.checkbox(
+                    f"也带上已经写进文章的 {used_left} 个生词（默认不带：它们已经陪你在文章里见过一次了）",
+                    key=STUDY_CARRY_USED,
+                    value=False,
+                )
+            stuck = stuck_all if carry else stuck_fresh
             take = stuck[:auto_n]
             if stuck:
-                tip = (
-                    f"生词是累计的：连同前几批，现在手上有 {len(stuck)} 个词还没掌握，"
-                    "只要还是「忘了」就一直留着。"
-                )
+                tip = f"生词是累计的：连同前几批，现在有 {len(stuck_all)} 个词还没掌握。"
+                if used_left and not carry:
+                    tip += f"其中 {used_left} 个已经进过文章，这次先不带；"
                 if len(stuck) > len(take):
                     tip += f"一次最多带 {len(take)} 个，先挑最久没碰的。"
                 st.caption(tip)
+            elif used_left:
+                st.caption(
+                    f"手上的 {used_left} 个生词都已经写进过文章了。"
+                    "想拿它们再写一篇，勾上上面那一项；或者先背一批新词。"
+                )
 
             word_btn = (
                 f"用累计 {len(stuck)} 个生词生成"
                 + (f"（取 {len(take)} 个）" if len(stuck) > len(take) else "")
                 if take
-                else "还没有没掌握的词"
+                else ("没有还没进过文章的生词" if used_left else "还没有没掌握的词")
             )
             # 这一批生成过没有：本次会话里刚生成（`batch["record"]` 还在内存里），
             # 或者是恢复回来的、从批次行读到过（V0.7.44）。已经生成过就不能再摆一个
