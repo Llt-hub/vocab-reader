@@ -110,6 +110,32 @@ def _secrets_raw() -> dict:
     return raw
 
 
+def _config_probe(raw: dict) -> list[str]:
+    """托管平台上「我配了却不生效」的排查清单：只说键名与判定，绝不显示值。
+
+    三种注入方式在不同平台各占一半：`st.secrets`、`VOCAB_READER_*` 环境变量、
+    平台把密钥名原样当环境变量。前两种一直在读，第三种 V0.7.54 才补——
+    这就是「密钥里明明设了 translate_daily_limit、线上却读到 0」的那次。
+    """
+    env = os.environ
+    try:
+        secret_keys = sorted(str(k) for k in st.secrets.keys())
+    except Exception:  # 没有 secrets 时 Streamlit 会抛异常
+        secret_keys = []
+    prefixed = sorted(k for k in env if k.startswith("VOCAB_READER_"))
+    plain = [k for k in ("daily_limit", "translate_daily_limit") if k in env]
+    t_limit = hosted.translate_daily_limit(raw)
+    return [
+        f"`st.secrets` 顶层键：{'、'.join(secret_keys) or '（空）'}",
+        f"`VOCAB_READER_*` 环境变量：{'、'.join(prefixed) or '（空）'}",
+        f"平台原样注入的两个键：{'、'.join(plain) or '（没有）'}",
+        f"判定：托管模式 {'开' if hosted.is_hosted(raw) else '关'}，"
+        f"每天篇数 {hosted.daily_limit(raw)}"
+        + ("（0 = 不限）" if hosted.daily_limit(raw) <= 0 else "")
+        + f"，每天翻译 {t_limit}" + ("（0 = 不限次）" if t_limit <= 0 else " 次"),
+    ]
+
+
 def _visitor_info() -> tuple[str, str]:
     """返回（访客指纹，这个指纹是从哪来的）。第二项只用于日志排查。
 
@@ -2440,6 +2466,13 @@ def main() -> None:
         else:
             st.caption("价格参考：还没选到具体模型。")
         st.caption("仅为参考：实际按 token 用量计费，缓存命中与时段价都会让账单不一样。")
+        if on_hosted:
+            # 「我明明配了」这类问题不该靠猜：把读到的键名摊开，一眼看出是键名不对、
+            # 放在了 section 里、还是压根没进容器。只显示键名与判定，不显示任何值。
+            with st.expander("配置自检（限额不生效时看这里）", expanded=False):
+                for line in _config_probe(raw_secrets):
+                    st.markdown("- " + line)
+                st.caption("改完密钥或环境变量要**重新部署**才会读到新值。")
         # 翻译是另一笔钱，且**每一次点击都是真请求**（示例文章也一样），别让人以为折叠就等于免费
         st.caption(
             "翻译另算，且**点一次就是一次真请求**：每次请求约 0.001 元，3 篇各翻一次约 0.003 元"

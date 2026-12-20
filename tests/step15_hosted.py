@@ -146,6 +146,20 @@ def main() -> int:
             assert q.allowed and q.used == i and not q.limited, q
         print("  [ok] 没配 translate_daily_limit 时永不拦")
 
+        # ---- 12. 平台把密钥名原样注入（无前缀）时也要认（V0.7.54）----
+        # 线上那次「密钥里设了、页面读到 0」：平台注入的是 translate_daily_limit，
+        # 而 env_secrets 只认 VOCAB_READER_ 前缀，于是谁都没读到。
+        plain = hosted.env_secrets({"translate_daily_limit": "20", "daily_limit": "66"})
+        assert hosted.translate_daily_limit(plain) == 20, plain
+        assert hosted.daily_limit(plain) == 66
+        prefixed = hosted.env_secrets({
+            "VOCAB_READER_TRANSLATE_DAILY_LIMIT": "5",
+            "translate_daily_limit": "20",
+        })
+        assert hosted.translate_daily_limit(prefixed) == 5, "两个都在时，带前缀的优先"
+        assert hosted.daily_limit({"daily_limit": "0"}) == 0, "无前缀的 0 也要当真（不限）"
+        print("  [ok] 无前缀的原名也认，带前缀的优先")
+
     print("\n全部通过")
     return 0
 
