@@ -914,12 +914,22 @@ def main() -> int:
     assert "在线版不保留历史" in texts(at20), "托管版历史页还是开的？"
     print("  [ok] 提示在、说清了串线与「想在本地跑」，历史页同时仍是禁用的")
 
+    # V0.7.51：访客还会问「这是谁做的、以后还变不变」，答案放在顶部折叠里
+    about20 = [e for e in at20.expander if "这个站点是什么" in str(e.label)]
+    assert about20, f"托管版没有「这个站点是什么」折叠：{[str(e.label) for e in at20.expander]}"
+    body20 = texts(at20)
+    assert "功能已经定型" in body20 and "双击就能开的程序" in body20, "要说清「不铺新功能、下一步是本地包」"
+    assert "github.com/Llt-hub/vocab-reader" in body20, "要给出反馈入口"
+    print("  [ok] 折叠里有「这是什么 / 功能已定型 / 下一步是本地包 / GitHub 入口」")
+
     # 本地版（没 hosted 标记）不该出现这条：这句话对本地用户是纯噪音
     at20b = new_app()
     assert not at20b.exception, at20b.exception
     assert not [w for w in at20b.warning if "记录不分你我" in str(w.value)], \
         "本地版也冒出这条提示了"
-    print("  [ok] 本地版没有这条提示")
+    assert not [e for e in at20b.expander if "这个站点是什么" in str(e.label)], \
+        "本地版冒出「这个站点是什么」了"
+    print("  [ok] 本地版既没有串线提示，也没有「这个站点是什么」")
 
     print("\n全部通过")
     return 0
