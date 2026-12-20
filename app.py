@@ -28,19 +28,24 @@ from streamlit import runtime
 from src import (browser_store, chunks, cli, candidates, config, difficulty, highlight, hosted, importer,
                  lexicon, ocr, paths, pricing, records, schedule, study, translate)
 
-# 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
-# 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
+# 实测的「一篇大概多少钱」（元/篇，20 个词上下、含补轮）：(快速档, 开思考档)，None = 这一档没实测。
+# 只有 qwen3.8-flash 两档在同一批 17 词上量过（06 §2.49：0.0013 / 0.0158），其余都只量过开思考（06 §2.1）。
+# **它只用来给量级，不参与计价**（真记账看 token，pricing.py）。
+# 为什么必须分开：思考链能吃掉大半 token，同一个模型换档差 12 倍；只报一个 0.008 而不说档位，
+# 等于把贵 12 倍的那个价当成默认价——公共站默认「快速（不开思考）」。
 MEASURED_PER_ARTICLE = {
-    "deepseek-flash": 0.006,
-    "deepseek-v4-pro": 0.038,
-    "kimi-k3": 0.218,
-    "kimi-k3.1-pro": 0.174,
-    "glm-5.3-flash": 0.0094,
-    "glm-5.4": 0.042,
-    "qwen3.8-flash": 0.0082,
-    "qwen3.7-plus": 0.022,
-    "deepseek-ai/DeepSeek-V4-Flash": 0.0024,
-    "Qwen/Qwen3-8B": 0.0,
+    "deepseek-flash": (None, 0.006),
+    "deepseek-v4-pro": (None, 0.038),
+    "kimi-k3": (None, 0.218),
+    "kimi-k3.1-pro": (None, 0.174),
+    "glm-5.3-flash": (None, 0.0094),
+    "glm-5.4": (None, 0.042),
+    # 0.0082（06 §2.1，20 词）与 0.0158（06 §2.49，17 词）都是开思考，差 2 倍是因为思考链长度
+    # 本身不稳定；对外统一用同批对照量到的 0.0158（09 §0 的「约 0.016」）。
+    "qwen3.8-flash": (0.0013, 0.0158),
+    "qwen3.7-plus": (None, 0.022),
+    "deepseek-ai/DeepSeek-V4-Flash": (None, 0.0024),
+    "Qwen/Qwen3-8B": (0.0, 0.0),
 }
 
 
@@ -200,12 +205,17 @@ def _catalog_models() -> dict[str, str]:
 
 
 def _shot_cost(cost: float | None) -> str:
-    """读图这一次花了多少。一律按元写（owner 反馈：分会让人现算一遍）。"""
+    """读图这一次花了多少。一律按元写（owner 反馈：分会让人现算一遍）。
+
+    三档精度：一角以上两位（0.22 元），一厘以上三位（0.016 元），再小就说「不到 0.001 元」。
+    一厘以上给三位不是洁癖：开思考约 0.0158 元，两位会写成「0.02 元」，
+    对外口径（09 §0 的「约 0.016」）就对不上了。
+    """
     if cost is None:
         return "—"
     if cost <= 0:
         return "免费"
-    if cost >= 0.01:
+    if cost >= 0.1:
         return f"{cost:.2f} 元"
     if cost >= 0.001:
         return f"{cost:.3f} 元"
@@ -213,31 +223,39 @@ def _shot_cost(cost: float | None) -> str:
 
 
 def _short_money(model: str) -> str:
-    """选择器里用的极短价格标签。"""
-    measured = MEASURED_PER_ARTICLE.get(model)
-    if measured is None:
+    """选择器里的极短价格标签：优先**默认档（快速）**的实测，没有就明写「开思考」。"""
+    pair = MEASURED_PER_ARTICLE.get(model)
+    if pair is None:
         return "未收录价"
-    if measured == 0:
+    fast, think = pair
+    if not fast and not think:
         return "免费"
-    if measured < 0.001:
-        return "不到 0.001 元/篇"
-    if measured < 0.01:
-        return f"{measured:.3f} 元/篇"
-    return f"{measured:.2f} 元/篇"
+    if fast is None:
+        return f"开思考 {_shot_cost(think)}/篇"
+    return f"{_shot_cost(fast)}/篇"
 
 
 def _money_hint(model: str) -> str:
-    """一个模型的量级提示：实测每篇多少钱 + 单价。查不到就如实说查不到。"""
-    measured = MEASURED_PER_ARTICLE.get(model)
-    if measured is None:
+    """一个模型的量级提示：**必须说清档位**。
+
+    表里大多是「开思考」的实测（思考链吃掉大半 token），而公共站默认快速档；
+    只报一个数、不说是哪一档，读者会把贵 12 倍的那个当默认价（06 §2.49）。
+    查不到就说查不到，不估。
+    """
+    pair = MEASURED_PER_ARTICLE.get(model)
+    if pair is None:
         return "这一家没有实测花费，未收录单价"
-    if measured == 0:
+    fast, think = pair
+    if not fast and not think:
         return "免费模型"
-    if measured < 0.001:
-        return "实测一篇不到 0.001 元"
-    if measured < 0.01:
-        return f"实测一篇约 {measured:.3f} 元"
-    return f"实测一篇约 {measured:.2f} 元"
+    bits = []
+    if fast is None:
+        bits.append("快速档未实测")
+    else:
+        bits.append(f"快速档实测 {_shot_cost(fast)}")
+    if think:
+        bits.append(f"开思考实测 {_shot_cost(think)}")
+    return "，".join(bits) + "（每篇）"
 
 
 # ---------- 生成 ----------
@@ -380,7 +398,7 @@ def _translate_whole_bar(
         else "译整篇（1 次请求）",
         key=f"whole-{key}",
         help="一次请求把全文翻完，代词与术语前后一致；每段仍然要点开才看得到。"
-             "这是一次真请求，会花钱（3 段短文约 0.003 元）",
+             "这是一次真请求，会花钱（按 token 计，一次请求约 0.001 元）",
     )
     words = sum(len(p.split()) for p in plains)
     tail = ""
@@ -393,7 +411,8 @@ def _translate_whole_bar(
     st.caption(
         "整篇翻译让代词、承接词、术语前后一致；下面的每段也能单独点："
         "单独翻更省，但「她」「它们」这类指代可能悬空。"
-        "点一下就是一次真请求（按 token 计费，3 段短文约 0.003 元）。" + tail
+        f"点一下就是一次真请求（按 token 计费，一次请求约 0.001 元；"
+        f"这里是 {parts_count} 篇、{parts_count} 次请求，合计约 {parts_count * 0.001:.3f} 元）。" + tail
     )
 
     note = st.session_state.get(WHOLE_NOTE)
@@ -874,8 +893,8 @@ def _show_demo(*, provider: str = "", model: str = "") -> None:
         "漏了哪几个词会逐条列在这儿，不假装成功。"
     )
     st.caption(
-        "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：整篇约 0.003 元、单段约 0.001 元，"
-        "花的是本站的 key，不是你的额度。"
+        "⚠️ 示例文章**本身**不要钱，但它下面的翻译是真请求：这篇 499 词，整篇翻约 0.003 元；"
+        "单段一次约 0.001 元。花的是本站的 key，不是你的额度。"
     )
     # 示例也报难度：第一次来的人先看见「它真的会数」，而不是听它自我介绍。
     _difficulty_line(DEMO_ARTICLE)
@@ -1825,6 +1844,14 @@ def _study_tab(
         labels = list(books) + [f"我从「生成」页贴的词（当前 {len(pasted_words)} 个）"]
         pick = st.radio("从哪取词", labels, horizontal=True, key=STUDY_BOOK)
         pool = books[pick].words if pick in books else pasted_words
+        if pick in books:
+            book = books[pick]
+            # 宣传每次都要带的从句，界面也得有：不然读者一问「这是官方大纲吗」，页面答不上来。
+            st.caption(
+                f"{book.label} {book.count:,} 词，取自 **ECDICT 的考试标签，不是官方大纲**："
+                "词库 58,185 个词里有 74.3% 压根没有考试标签，所以这份清单只保证「标到的都在」，"
+                "不保证「没标到的不是」。"
+            )
         if not pool:
             st.info(
                 "这条词源现在是空的：去「生成」页把正在背的词贴进去（或传张截图），再回来这里。"
@@ -2302,8 +2329,9 @@ def main() -> None:
 **3. 花多少**
 - **一天到底多少**：50 个词（20 词一面笔记 = 3 张照片）+ 3 篇短文 + 3 次整篇翻译，实测 **0.018 元**——**一天两分钱，一个月五毛**；
 - 读一张图 0.001–0.003 元（按图片分辨率算，多张各算各的）；
-- 生成一篇 0.006–0.008 元（看用哪家模型——「生成文章」上方那行是按当前模型给的实测值，以它为准；词多会自动分篇、按篇累加）；
-- 翻译是真请求：整篇约 0.003 元、单段约 0.001 元。示例文章本身不要钱。
+- 生成一篇：**快速档 0.001–0.004 元、开思考约 0.016 元**——同一个模型换档差 12 倍，
+  所以「生成文章」上方那行按当前模型**与档位**给实测值，以它为准；词多会自动分篇、按篇累加；
+- 翻译是真请求：**每次请求约 0.001 元**（3 篇各翻一次约 0.003 元；示例那篇 499 词的长文也约 0.003 元）。示例文章本身不要钱。
 
 **4. 看结果**
 - 正文里的目标词会高亮；上方有覆盖率，漏了哪个词会逐条列出来，不假装成功；
@@ -2414,9 +2442,11 @@ def main() -> None:
         st.caption("仅为参考：实际按 token 用量计费，缓存命中与时段价都会让账单不一样。")
         # 翻译是另一笔钱，且**每一次点击都是真请求**（示例文章也一样），别让人以为折叠就等于免费
         st.caption(
-            "翻译另算，且**点一次就是一次真请求**：3 段短文实测整篇约 0.003 元、单段约 0.001 元"
-            "（示例文章同理，花的是这把 key）。翻译不占每天的篇数额度"
-            + (f"；为避免被一个人点光，另外限每位访客每天 {t_limit} 次翻译请求。"
+            "翻译另算，且**点一次就是一次真请求**：每次请求约 0.001 元，3 篇各翻一次约 0.003 元"
+            "（示例那篇 499 词的长文也约 0.003 元，花的是这把 key）。翻译不占每天的篇数额度"
+            + (f"；为避免被一个人点光，另限每位访客每天 {t_limit} 次翻译请求"
+               f"（今天你已用 {hosted.translate_used(visitor)} 次，还剩 "
+               f"{max(0, t_limit - hosted.translate_used(visitor))} 次）。"
                if on_hosted and t_limit > 0 else "，但它确实花钱。")
         )
 
@@ -2687,18 +2717,34 @@ def main() -> None:
 
         # 花钱要在按钮之前说，别等出结果才报账（owner 反馈）。按元写，分会让人现算。
         # 默认那一行 provider / model 都是空串，真正用的是 dprov / dmodel，所以这里跟着兜底。
-        unit = MEASURED_PER_ARTICLE.get(model or dmodel)
-        if unit is None:
+        pair = MEASURED_PER_ARTICLE.get(model or dmodel)
+        # 上面选的是哪一档，这里就报哪一档：同一模型两档差 12 倍（06 §2.49），
+        # 报错档等于报错价——默认档的人会被吓退，开思考的人会被少报。
+        thinking = "更稳" in (locals().get("mode_label") or "")
+        if pair is None:
             cost_line = "点「生成文章」就是一次真请求，按 token 计费（这一家没实测过单价）。"
-        elif unit == 0:
-            cost_line = "点「生成文章」就是一次真请求，这个模型免费。"
         else:
-            cost_line = (
-                f"点「生成文章」就是一次真请求：实测一篇约 {_shot_cost(unit)}，"
-                "词多自动分篇就按篇累加。"
-            ) if not _shot_cost(unit).startswith("不到") else (
-                "点「生成文章」就是一次真请求：实测一篇不到 0.001 元，词多自动分篇就按篇累加。"
-            )
+            fast, think = pair
+            if not fast and not think:
+                cost_line = "点「生成文章」就是一次真请求，这个模型免费。"
+            elif thinking:
+                cost_line = (
+                    f"点「生成文章」就是一次真请求：你选的是「更稳（开思考）」，这一档实测一篇约 "
+                    f"{_shot_cost(think)}，词多自动分篇就按篇累加。"
+                    if think else
+                    "点「生成文章」就是一次真请求：这一家只量过快速档，开思考按 token 实算，"
+                    "生成完账单会给实际数。"
+                )
+            elif fast is not None:
+                cost_line = (
+                    f"点「生成文章」就是一次真请求：默认「快速（不开思考）」实测一篇约 "
+                    f"{_shot_cost(fast)}，词多自动分篇就按篇累加。"
+                )
+            else:
+                cost_line = (
+                    "点「生成文章」就是一次真请求：这一家的快速档没单独量过（只量过开思考），"
+                    "按 token 实算，生成完账单会给实际数。"
+                )
         st.caption(cost_line)
 
         col1, col2 = st.columns([1, 1])
