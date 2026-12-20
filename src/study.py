@@ -30,7 +30,14 @@ from . import paths
 from .lexicon import freq_ranks, normalize_token
 
 WORD_BOOKS = {"cet4": "四级词集", "cet6": "六级词集"}
-RESULTS = ("known", "unknown")
+# 四档评分（V0.7.46）。FSRS 需要区分「完全想不起来」和「想起来了但很吃力」，
+# 否则同一个词永远只能拿 Again / Good 两个极端，间隔会被拉得过长。
+# `known` / `unknown` 沿用 V0.7.40 的原名，旧流水不用迁移。
+RESULTS = ("unknown", "hard", "known", "easy")
+
+# 想起来了就算「过了」（出待学池），只是记得牢不牢不同：
+# 只有 Again（`unknown`）留在池里等下一批再问。
+MASTERED = ("hard", "known", "easy")
 
 # 一批多久之内还能接着背（V0.7.42）。6 小时是按「一口气背完」的常识定的：
 # 早上开始、中午临时关掉，回来还能接上；隔夜就不再续，免得第二天打开还停在昨天半批上。
@@ -134,7 +141,7 @@ def pick_batch(
 
     「待学」= 从没出现过 + 上次标了「不认识」。两者混在一起随机，
     不是把不认识的排前面——否则四个难词会连着几天占满整批，反而更烦。
-    只要没标「认识」，这个词就一直留在待学里，漏不掉。
+    只要没标过「想起来了」（V0.7.46 的四档里任意一档），这个词就一直留在待学里，漏不掉。
 
     summary 是 `EventLog.summarize()` 的结果；传 None 当作全部没学过。
     """
@@ -147,7 +154,7 @@ def pick_batch(
     known: list[str] = []
     for word in pool:
         last = (stats.get(word) or {}).get("last")
-        (known if last == "known" else pending).append(word)
+        (known if last in MASTERED else pending).append(word)
 
     rand.shuffle(pending)
     rand.shuffle(known)
@@ -214,12 +221,14 @@ class EventLog:
         return rows
 
     def summarize(self) -> dict[str, dict]:
-        """每个词的已知状态：认识几次、不认识几次、最后一次是什么、什么时候。"""
+        """每个词的已知状态：每档评分各几次、最后一次是什么、什么时候。"""
         stats: dict[str, dict] = {}
         for row in self.read_all():
             word = row["word_id"]
-            slot = stats.setdefault(word, {"known": 0, "unknown": 0, "last": "", "last_ts": ""})
-            slot[row["result"]] += 1
+            slot = stats.setdefault(
+                word, {**{result: 0 for result in RESULTS}, "last": "", "last_ts": ""}
+            )
+            slot[row["result"]] = slot.get(row["result"], 0) + 1
             slot["last"] = row["result"]
             slot["last_ts"] = row.get("event_ts", "")
         return stats

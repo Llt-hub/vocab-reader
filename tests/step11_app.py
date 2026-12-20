@@ -17,6 +17,7 @@ import logging
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -504,7 +505,7 @@ def main() -> int:
     else:
         print("  [ok] 本机没有词典文件：这块不渲染（不会把整页词都标成查不到）")
 
-    print("12) 背单词：从词书取一批、卡片上认识/不认识、结束页报数、自动生成开关")
+    print("12) 背单词：从词书取一批、卡片上四档评分、结束页报数、自动生成开关")
     use_secrets(EMPTY_SECRETS)
     at7 = new_app()
     assert not at7.exception, at7.exception
@@ -541,22 +542,32 @@ def main() -> int:
         else:
             print("  [ok] 点「看释义」生效（这个词词典里没有释义，跳过内容断言）")
 
-        [b for b in at7.button if str(b.label) == "认识"][0].click().run()
+        # 四档评分都在，并且每一档都带一句人话（V0.7.46）：
+        # 只写 help 不够——手机上没有 hover，按钮下面那行常显文案才是主说明书。
+        labels = [str(b.label) for b in at7.button]
+        for label in ("忘了", "吃力", "想起", "秒答"):
+            assert label in labels, labels
+        assert any("**忘了** 完全想不起来" in str(c.value) for c in at7.caption), [
+            str(c.value) for c in at7.caption
+        ][-4:]
+        print("  [ok] 四个按钮都在：忘了 / 吃力 / 想起 / 秒答，下面有一句对照说明")
+
+        [b for b in at7.button if str(b.label) == "想起"][0].click().run()
         assert at7.session_state["study_batch"]["index"] == 1
         assert at7.session_state["study_reveal"] is False, "翻到下一张要收起释义"
-        print("  [ok] 点「认识」→ 进度 +1，释义自动收起")
+        print("  [ok] 点「想起」→ 进度 +1，释义自动收起")
 
         for _ in range(5):
-            [b for b in at7.button if str(b.label) == "不认识"][0].click().run()
+            [b for b in at7.button if str(b.label) == "忘了"][0].click().run()
         body = texts(at7)
         assert not at7.exception, at7.exception
         assert "这批 6 个背完了" in body, body[-800:]
-        assert "1 个认识" in body and "5 个还不认识" in body, body[-800:]
+        assert "1 个想起" in body and "5 个忘了" in body, body[-800:]
         assert "生词是累计的" in body and "5 个词还没掌握" in body, body[-800:]
         assert any("用累计 5 个生词生成" in str(b.label) for b in at7.button), [str(b.label) for b in at7.button]
         assert any("用整批 6 个词生成" in str(b.label) for b in at7.button)
         assert any(str(b.label) == "再来一批" for b in at7.button)
-        print("  [ok] 结束页报「1 认识 / 5 不认识」，累计生词与整批两个入口都在")
+        print("  [ok] 结束页报「1 个想起 / 5 个忘了」，累计生词与整批两个入口都在")
 
         rows = studymod.EventLog().read_all()
         assert len(rows) == 6 and {r["result"] for r in rows} == {"known", "unknown"}, rows
@@ -577,7 +588,7 @@ def main() -> int:
         [b for b in at7.button if str(b.label) == "开始这一批"][0].click().run()
         n_this = len(at7.session_state["study_batch"]["words"])
         for _ in range(n_this):
-            [b for b in at7.button if str(b.label) == "不认识"][0].click().run()
+            [b for b in at7.button if str(b.label) == "忘了"][0].click().run()
         assert not at7.exception, at7.exception
         assert at7.session_state["study_batch"].get("record"), "开关打开后，背完没有自动生成"
         body = texts(at7)
@@ -604,7 +615,7 @@ def main() -> int:
     words = list(at8.session_state["study_batch"]["words"])
     assert len(words) == 6, words
     for _ in range(3):
-        [b for b in at8.button if str(b.label) == "认识"][0].click().run()
+        [b for b in at8.button if str(b.label) == "想起"][0].click().run()
     assert at8.session_state["study_batch"]["index"] == 3
     print(f"  [ok] 背了 3 个：{words[:3]}")
 
@@ -642,7 +653,7 @@ def main() -> int:
     [s for s in at11.slider if s.label == "这一批背几个"][0].set_value(6).run()
     [b for b in at11.button if str(b.label) == "开始这一批"][0].click().run()
     for _ in range(6):
-        [b for b in at11.button if str(b.label) == "不认识"][0].click().run()
+        [b for b in at11.button if str(b.label) == "忘了"][0].click().run()
     gen_btn = [b for b in at11.button if "用累计" in str(b.label) and "生成" in str(b.label)]
     assert gen_btn, [str(b.label) for b in at11.button]
     gen_btn[0].click().run()
@@ -691,6 +702,33 @@ def main() -> int:
     ]
     assert [r for r in rows if r["batch_id"] == made2["id"]][-1]["record"] == made2["record_name"]
     print("  [ok] 勾选之后才生成，批次行跟着更新（仍是一行）")
+
+    print("16) 到期词插队：今天到期的先上，但最多占一半名额（V0.7.46）")
+    # 干净目录 + 六条「10 天前标了忘了」的事件：Again 的间隔是一天，
+    # 所以它们今天全都到期。用真词书里的词，免得 pool 里查不到。
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    seed = list(book.words[:6])
+    old = (datetime.now().astimezone() - timedelta(days=10)).isoformat(timespec="seconds")
+    log = studymod.EventLog()
+    for word in seed:
+        log.append(word, "seed", result="unknown", ts=old)
+    at13 = new_app()
+    assert not at13.exception, at13.exception
+    caps = [str(c.value) for c in at13.caption]
+    assert any("6 个词到期该复习了" in c for c in caps), caps[-6:]
+    print("  [ok] 开始页报「6 个词到期该复习了」")
+
+    [s for s in at13.slider if s.label == "这一批背几个"][0].set_value(6).run()
+    [b for b in at13.button if str(b.label) == "开始这一批"][0].click().run()
+    batch = at13.session_state["study_batch"]
+    assert len(batch["words"]) == 6, batch["words"]
+    picked = batch.get("due") or []
+    assert len(picked) == 3, f"6 个名额里到期词只该占一半（3 个），实际 {picked}"
+    assert batch["words"][:3] == picked, "到期词要排在这一批的最前面"
+    assert all(w in seed for w in picked), picked
+    print(f"  [ok] 6 个到期、6 个名额只插 3 个，且排在最前：{picked}")
 
     print("\n全部通过")
     return 0

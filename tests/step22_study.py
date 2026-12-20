@@ -124,10 +124,18 @@ def main() -> int:
         assert len(log.read_all()) == 3, "坏行和非 known/unknown 的行都要跳过"
 
         stats = log.summarize()
-        assert stats["abandon"] == {"known": 1, "unknown": 1, "last": "known", "last_ts": rows[1]["event_ts"]}
+        # V0.7.46 起汇总按四档计数（hard / easy 为 0 也要在，界面上直接取这几把键）
+        assert stats["abandon"] == {
+            "unknown": 1,
+            "hard": 0,
+            "known": 1,
+            "easy": 0,
+            "last": "known",
+            "last_ts": rows[1]["event_ts"],
+        }
         assert stats["coherent"]["last"] == "known"
-        assert log.batch_stats("b1") == {"total": 2, "known": 1, "unknown": 1}
-        assert log.batch_stats("nope") == {"total": 0, "known": 0, "unknown": 0}
+        assert log.batch_stats("b1") == {"total": 2, "unknown": 1, "hard": 0, "known": 1, "easy": 0}
+        assert log.batch_stats("nope") == {"total": 0, "unknown": 0, "hard": 0, "known": 0, "easy": 0}
         print(f"  [ok] {len(rows)} 行读回、坏行跳过、汇总 {stats['abandon']}")
 
     print("8b) EventLog.pending：跨批次累计「不认识」，标了认识就出池，最久没碰的在前")
