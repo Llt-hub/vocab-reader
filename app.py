@@ -1568,13 +1568,60 @@ def _study_reveal() -> None:
     st.session_state[STUDY_REVEAL] = True
 
 
+def _study_recorded(batch: dict, index: int) -> str | None:
+    """这一格上的词在本批次里记过什么档位；没记过返回 `None`。
+
+    用来判断「现在是不是在回看一张已经评过的卡」（V0.7.52）。只查本批次、
+    只取最后一条——同一批里一个词只会出现一次（`pick_batch` 已去重）。
+    """
+    if not batch or not batch.get("id") or index >= len(batch["words"]):
+        return None
+    word = study.normalize_token(batch["words"][index])
+    hit = None
+    for row in study.EventLog().read_all():
+        if row.get("batch_id") == batch["id"] and row.get("word_id") == word:
+            hit = row.get("result")
+    return hit
+
+
+def _study_back() -> None:
+    """回上一张：只退一格，退到的那张必定是刚评过的（V0.7.52）。
+
+    不退两格不是偷懒：能退两格就会引出「连退三格再把中间两个都改掉」，
+    那已经是在编辑历史了，事件流水的语义会跟着变。点错了几乎总是最后一个。
+    """
+    batch = st.session_state.get(STUDY_BATCH)
+    if not batch or batch["index"] <= 0:
+        return
+    batch["index"] -= 1
+    st.session_state[STUDY_REVEAL] = False
+    st.session_state[LS_DIRTY] = True
+
+
+def _study_forward() -> None:
+    """「不改了，回去」：光看不动，前进一格、不碰流水。"""
+    batch = st.session_state.get(STUDY_BATCH)
+    if not batch or batch["index"] >= len(batch["words"]):
+        return
+    batch["index"] += 1
+    st.session_state[STUDY_REVEAL] = False
+    st.session_state[LS_DIRTY] = True
+
+
 def _study_mark(result: str) -> None:
-    """记一次评分（四档，V0.7.46），翻到下一张。回调先于重跑执行，所以翻转是即时的。"""
+    """记一次评分（四档，V0.7.46），翻到下一张。回调先于重跑执行，所以翻转是即时的。
+
+    如果这一格已经记过（用户点了「上一词」回来重记），就是**改写**那一条而不是
+    再追加一条（V0.7.52）——追加会被 FSRS 当成同一次复习里的第二次评分，
+    间隔被错误拉长，批次统计也会多算一个。
+    """
     batch = st.session_state.get(STUDY_BATCH)
     if not batch or batch["index"] >= len(batch["words"]):
         return
     word = batch["words"][batch["index"]]
-    study.EventLog().append(word, batch["id"], result=result)
+    log = study.EventLog()
+    if log.revise(word, batch["id"], result=result) is None:
+        log.append(word, batch["id"], result=result)
     batch["index"] += 1
     st.session_state[STUDY_REVEAL] = False
     st.session_state[LS_DIRTY] = True  # 交回渲染时统一写浏览器；回调里不渲染组件
@@ -1630,7 +1677,7 @@ def _study_today() -> tuple[int, dict[str, int]]:
     return len(rows), counts
 
 
-def _study_card(word: str, *, hist: dict | None = None) -> None:
+def _study_card(word: str, *, hist: dict | None = None, on_hosted: bool = False) -> None:
     """一张卡：正面只有词和音标，释义点「看释义」才出来。
 
     音标不藏——它是读音，藏着也没法回想；释义藏着是为了先让人自己回忆一遍。
@@ -1672,6 +1719,17 @@ def _study_card(word: str, *, hist: dict | None = None) -> None:
     st.caption(
         "**忘了** 完全想不起来 ｜ **吃力** 想起来了但很费劲 ｜ "
         "**想起** 稍想一下就出来 ｜ **秒答** 不用想、一眼认出"
+    )
+    # 口径说在按钮正下方（V0.7.52）：新用户会以为只有「忘了」才算生词，
+    # 而实际上是可调的——只是调节点在「历史」页顶部，托管版没有历史页。
+    # 所以线上只陈述事实（别指路到一个不存在的地方），本地才给出路径。
+    st.caption(
+        "默认把标「忘了」的词算作这一批的生词，生成文章就用它。"
+        + (
+            "线上版没有历史页，这条口径暂时改不了。"
+            if on_hosted
+            else "想把「吃力」也算进来，去「历史」页顶部的生词本切口径。"
+        )
     )
     st.button(
         "看释义",
@@ -1812,7 +1870,29 @@ def _study_tab(
         index: int = batch["index"]
         if index < len(words):
             st.progress(index / len(words), text=f"第 {index + 1} / {len(words)} 个")
-            _study_card(words[index], hist=schedule.history(log.read_all()).get(words[index]))
+            # 这一格记过档位 = 用户点了「上一词」回来重记（V0.7.52）
+            recorded = _study_recorded(batch, index)
+            _study_card(
+                words[index],
+                hist=None if recorded else schedule.history(log.read_all()).get(words[index]),
+                on_hosted=on_hosted,
+            )
+            if recorded:
+                st.caption(
+                    f"这一张刚才记的是「{STUDY_LABELS.get(recorded, recorded)}」。"
+                    "直接在上面重选一档就改掉它，或者不改、回到刚才那张。"
+                )
+                st.button(
+                    "不改了，回到刚才那一张",
+                    use_container_width=True,
+                    on_click=_study_forward,
+                )
+            elif index > 0:
+                st.button(
+                    "← 上一词（刚才点错了）",
+                    use_container_width=True,
+                    on_click=_study_back,
+                )
             if batch.get("restored"):
                 st.caption(
                     "接着上次那一批：刷新、关掉再回来都回到这一张（备份在你浏览器里，24 小时内有效）。"

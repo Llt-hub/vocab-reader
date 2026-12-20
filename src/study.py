@@ -162,7 +162,10 @@ def pick_batch(
 
 
 class EventLog:
-    """一次「认识 / 不认识」一行 jsonl，只追加，不改写。
+    """一次「认识 / 不认识」一行 jsonl，绝大多数情况下只追加。
+
+    唯一的例外是 `revise()`（V0.7.52）：同一批、同一个词、刚点下去的那一条，
+    允许改档位——「点错了档位」这种错误如果不让改，用户只能背着一个错的间隔走到底。
 
     字段照 `docs/03` §6.5：word_id / batch_id / event_ts / result / context。
     context 留给以后分来源（study / screenshot / paste），当前一律 study。
@@ -202,6 +205,59 @@ class EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+        return row
+
+    def revise(
+        self,
+        word: str,
+        batch_id: str,
+        *,
+        result: str,
+        ts: datetime | str | None = None,
+    ) -> dict | None:
+        """改掉这个词在这一批里**最后一条**评分的档位（V0.7.52）。
+
+        只服务一件事：点错了档位（本该「吃力」按成了「忘了」），回上一张重记一次。
+
+        为什么不是追加一条「修正事件」：`schedule` 按事件顺序重放 FSRS，
+        追加会让同一个词在一次复习里被算两次，间隔被错误拉长（稳定性二次增长）；
+        `batch_stats` 也会把这批从 12 个算成 13 个。所以这里**真的改写那一行**——
+        这是 `EventLog` 唯一的例外，而且被两个条件夹住：同一个 `batch_id`、同一个词。
+
+        坏行原样留着（跟 `read_all` 一样不抛错）；写回走临时文件 + `os.replace`，
+        中途出错不会留下半截文件。找不到对应行时返回 `None`，调用方改为追加。
+        """
+        if result not in RESULTS:
+            raise ValueError(f"result 只能是 {'/'.join(RESULTS)}，收到 {result!r}")
+        key = normalize_token(word)
+        if not key or not self.path.exists():
+            return None
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        target = -1
+        for i, line in enumerate(lines):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and row.get("word_id") == key and row.get("batch_id") == str(batch_id):
+                target = i
+        if target < 0:
+            return None
+        row = json.loads(lines[target].strip())
+        row["result"] = result
+        if isinstance(ts, str) and ts.strip():
+            row["event_ts"] = ts.strip()
+        elif ts is not None:
+            row["event_ts"] = ts.astimezone().isoformat(timespec="seconds")
+        else:
+            row["event_ts"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        lines[target] = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, self.path)
         return row
 
     def read_all(self) -> list[dict]:

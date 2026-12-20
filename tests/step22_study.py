@@ -323,6 +323,50 @@ def main() -> int:
     else:
         print("  [skip] data/study/cet4.json 不存在（tools/build_wordbook.py 还没跑）")
 
+    print("8f) 改档位：同一批同一个词只改写最后一条，不追加（V0.7.52）")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "events.jsonl"
+        log = study.EventLog(path)
+        log.append("abandon", "b1", result="unknown", ts="2026-12-20T10:00:00+08:00")
+        log.append("abandon", "b1", result="hard", ts="2026-12-20T10:05:00+08:00")
+        log.append("naive", "b1", result="unknown", ts="2026-12-20T10:06:00+08:00")
+        log.append("abandon", "b0", result="easy", ts="2026-12-19T10:00:00+08:00")
+        lines_before = len(path.read_text(encoding="utf-8").splitlines())
+
+        # 改的是「本批最后一条」，别的批次那条不动
+        row = log.revise("abandon", "b1", result="known", ts="2026-12-20T10:07:00+08:00")
+        assert row and row["result"] == "known", row
+        lines_after = path.read_text(encoding="utf-8").splitlines()
+        assert len(lines_after) == lines_before, f"改档位不该多出行：{len(lines_before)} → {len(lines_after)}"
+        rows = log.read_all()
+        b1_abandon = [r for r in rows if r["word_id"] == "abandon" and r["batch_id"] == "b1"]
+        assert len(b1_abandon) == 2, "只该改最后一条，前面那条保持原样"
+        assert b1_abandon[0]["result"] == "unknown" and b1_abandon[1]["result"] == "known", b1_abandon
+        assert b1_abandon[1]["event_ts"] == "2026-12-20T10:07:00+08:00"
+        assert [r["result"] for r in rows if r["batch_id"] == "b0"] == ["easy"], "别的批次不许被改"
+        print(f"  [ok] 改写后仍是 {len(lines_after)} 行；b1 的 abandon = unknown → known，b0 未动")
+
+        # 找不到对应行 → None（调用方据此改为追加）
+        assert log.revise("zest", "b1", result="easy") is None
+        assert log.revise("abandon", "b9", result="easy") is None
+        # 档位写错要报错，而不是静默写进去
+        try:
+            log.revise("abandon", "b1", result="perfect")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("非法 result 应该抛 ValueError")
+        assert len(path.read_text(encoding="utf-8").splitlines()) == lines_before
+        print("  [ok] 没有对应行返回 None、非法档位抛错，文件行数不变")
+
+        # 坏行要原样留着（跟 read_all 同一条规矩），改档位不能顺手清掉它
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("{这不是 json\n")
+        log.revise("naive", "b1", result="hard")
+        text = path.read_text(encoding="utf-8")
+        assert "{这不是 json" in text, "坏行被清掉了"
+        print("  [ok] 坏行原样保留")
+
     print("\n全部通过")
     return 0
 
