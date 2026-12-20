@@ -2,9 +2,10 @@
 
 这份文档只讲一件事：**怎么让一个不装任何东西的人，在浏览器里打开一个网址就能用。**
 
-> **已经部署好了：<https://vocab-reader.streamlit.app>**
-> 2026-12-17 上线，Python 3.14，千问 `qwen3.8-flash`，每位访客每天 5 篇。下面的步骤留着，
-> 以后换 key、调限额、重新部署或帮别人复刻时照着走。
+> **本项目自己那份已于 2026-12-20 删除**（`https://vocab-reader.streamlit.app` 现在打开是
+> 「You do not have access to this app or it does not exist」）。原因写在 `README` 里：免费实例会休眠，
+> 域名在 Google Cloud 上国内手机基本连不上，而对外入口只需要一个（`ms.show`）。
+> 本文留下当**复刻指南**：下面每一步都能照着给自己搭一份（记得把示例域名换成你自己的）。
 
 
 ## 先搞清楚「部署」是什么
@@ -12,7 +13,7 @@
 现在这个程序跑在你自己电脑上：`启动.bat` 起一个小服务，只有 `localhost:8501` 能访问，别人看不见。
 
 部署 = 把同一份代码放到一台 24 小时在线的服务器上跑，平台给你一个公开网址，比如
-`https://vocab-reader.streamlit.app`。访客只需要点开链接，**不下载、不装 Python、不填 key**，
+`https://你的应用名.streamlit.app`。访客只需要点开链接，**不下载、不装 Python、不填 key**，
 代码还是你 GitHub 仓库里的那份，`git push` 之后平台自动重新部署。
 
 **不需要买域名。** Streamlit 会送一个 `*.streamlit.app` 的二级域名。想换成自己的域名，
