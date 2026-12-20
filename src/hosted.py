@@ -114,16 +114,24 @@ def env_secrets(environ: dict[str, str] | None = None) -> dict:
     - `VOCAB_READER_API_KEY=sk-...`      密钥，填了才算配好
     - `VOCAB_READER_BASE_URL=...`        可选，兼容接口的地址
     - `VOCAB_READER_MODEL=...`           可选，模型名
+
+    两个限额键还认**不带前缀的原名**（`daily_limit`、`translate_daily_limit`）：
+    有的平台把密钥面板里的名字原样当环境变量注入，前缀那一列填的是 `translate_daily_limit`，
+    只认带前缀的那份就会读到 0——V0.7.53 线上「设了却没生效」就是这条路。
+    只放开这两个原因，不放开 `api_key` / `model` / `provider`：它们太通用，
+    环境里撞名的概率远大于帮上忙的概率。
     """
     env = os.environ if environ is None else environ
     raw: dict = {}
 
     if _truthy(env.get(f"{ENV_PREFIX}HOSTED")):
         raw["hosted"] = True
-    limit = (env.get(f"{ENV_PREFIX}DAILY_LIMIT") or "").strip()
+    limit = ((env.get(f"{ENV_PREFIX}DAILY_LIMIT") or "").strip()
+             or (env.get("daily_limit") or "").strip())
     if limit:
         raw["daily_limit"] = limit
-    tlimit = (env.get(f"{ENV_PREFIX}TRANSLATE_DAILY_LIMIT") or "").strip()
+    tlimit = ((env.get(f"{ENV_PREFIX}TRANSLATE_DAILY_LIMIT") or "").strip()
+              or (env.get("translate_daily_limit") or "").strip())
     if tlimit:
         raw["translate_daily_limit"] = tlimit
 
