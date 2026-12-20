@@ -238,7 +238,7 @@ def main() -> int:
         assert log.read_all() == [], "报错的那两次不能留下半行"
     print("  [ok] 空词 / 非 known-unknown 都被拒绝")
 
-    print("8e) EventLog.unknown_by_day：生词本按「最后一次标忘了」那天归堆")
+    print("8e) EventLog.words_by_day：生词本按「最后一次标成哪种结果」那天归堆")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "events.jsonl"
         log = study.EventLog(path)
@@ -253,15 +253,27 @@ def main() -> int:
         log.append("coherent", "b2", result="hard", ts="2026-12-19T09:10:00+08:00")
         # 日期取时间戳前 10 位 = 本地日期（流水按 +08:00 写）
         log.append("genuine", "b5", result="unknown", ts="2026-12-20T23:59:59+08:00")
-        byday = log.unknown_by_day()
+        byday = log.words_by_day()
         assert byday == {"2026-12-20": ["abandon", "genuine"]}, byday
         assert sorted(byday) == ["2026-12-20"]
-        assert study.EventLog(Path(tmp) / "none.jsonl").unknown_by_day() == {}
+        assert study.EventLog(Path(tmp) / "none.jsonl").words_by_day() == {}
+        # 口径由界面上的四档单选决定（V0.7.49）：往宽了走，「吃力」也该被翻出来
+        assert log.words_by_day(results=("unknown", "hard")) == {
+            "2026-12-19": ["coherent"],
+            "2026-12-20": ["abandon", "genuine"],
+        }, log.words_by_day(results=("unknown", "hard"))
+        assert log.words_by_day(results=()) == {}
+        assert log.words_by_day(results=("easy",)) == {}
         # 标成掌握后整组清空（历史页「标记为已掌握」走的就是这条）
         log.append("abandon", "history", result="known", ts="2026-12-20T12:00:00+08:00")
         log.append("genuine", "history", result="known", ts="2026-12-20T12:00:01+08:00")
-        assert log.unknown_by_day() == {}
-    print("  [ok] 一个词只归最后一天 / 标认识即出册 / hard 不进册 / 清空后为空")
+        assert log.words_by_day() == {}
+        # 但「全部」口径下它们还在（这就是为什么宽口径下禁用「标记为已掌握」）
+        assert log.words_by_day(results=("unknown", "hard", "known", "easy")) == {
+            "2026-12-19": ["coherent", "naive"],
+            "2026-12-20": ["abandon", "genuine"],
+        }, log.words_by_day(results=("unknown", "hard", "known", "easy"))
+    print("  [ok] 一个词只归最后一天 / 标认识即出册 / hard 不进册 / 宽口径能连 hard 一起翻 / 清空后为空")
 
     print("10) build_wordbook：剔除清单生效，且规则过期能被发现")
     tagged = ["abandon", "coherent", "france", "reservior", "reservoir", "abandon"]

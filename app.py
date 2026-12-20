@@ -966,6 +966,19 @@ HISTORY_LIMIT = 50
 PICK_PREFIX = "pick"
 PICK_COPY = "pick_copy"
 PICK_FLASH = "pick_flash"
+PICK_SCOPE = "pick_scope"
+
+# 「哪些结果算进生词本」（V0.7.49）。owner 的原话是：不认识的词不该止于「忘了」，
+# 吃力、想起、甚至秒答也可以被当作「要再过一遍」的基准，这个该让用户自己选。
+# 做成**四档递增单选**而不是四个复选框：越往右越宽，语义单调，
+# 也排除了「勾了想起却不勾吃力」这种说不通的组合。
+PICK_SCOPES = (
+    ("只算忘了", "默认：跟「累计生词」同一个口径，只收最新一次标了「忘了」的词", ("unknown",)),
+    ("+ 吃力", "想起来了但很费劲，也算要再过一遍", ("unknown", "hard")),
+    ("+ 想起", "稍想一下就出来，但你想再巩固一轮", ("unknown", "hard", "known")),
+    ("+ 秒答", "四档全算：这就是你完整的背词历史", ("unknown", "hard", "known", "easy")),
+)
+STUDY_LABELS = {"unknown": "忘了", "hard": "吃力", "known": "想起", "easy": "秒答"}
 
 # 生词本在窄屏上默认把每一列堆成一整行，18 个词要滚三屏。
 # 只在自己这几组容器里（class 前缀 st-key-pickgrid-）折回两列，别的页面不受影响。
@@ -1055,23 +1068,47 @@ def _review_book(
     """历史页顶部的生词本（V0.7.48）：按天翻、单选、全选当天、四种用法。
 
     数据全在 `data/study/events.jsonl`，不新增存储：每个词取最后一条事件，
-    「最后一条还是忘了」的按它那一天归堆（`EventLog.unknown_by_day`）。
-    """
-    byday = study.EventLog().unknown_by_day()
-    total = sum(len(words) for words in byday.values())
-    if not total:
-        st.caption(
-            "生词本是空的。背单词时标「忘了」的词会按天归到这里，"
-            "标过「想起 / 秒答 / 吃力」的不会进来。"
-        )
-        return
+    结果落进当前口径的按它那一天归堆（`EventLog.words_by_day`）。
 
+    「哪些结果算进来」由四档递增单选决定（V0.7.49，见 `PICK_SCOPES`）：
+    默认只算「忘了」；往右走可以连「吃力 / 想起 / 秒答」一起翻出来，
+    那是「我明知道，但想再把这一批过一遍」的用法。
+    """
+    scope_labels = [label for label, _help, _res in PICK_SCOPES]
+    # radio 的 session_state 存的是**选项字面**（"+ 吃力"），不是下标；
+    # 直接 int() 会炸，然后被 except 吞成 0——踩过一次，切档看起来没反应。
+    current = st.session_state.get(PICK_SCOPE)
+    scope = scope_labels.index(current) if current in scope_labels else 0
+    results = PICK_SCOPES[scope][2]
+
+    byday = study.EventLog().words_by_day(results=results)
+    total = sum(len(words) for words in byday.values())
     days = sorted(byday, reverse=True)
-    with st.expander(f"生词本 · {total} 个词还没想起来（跨 {len(days)} 天）", expanded=False):
+    marks = " + ".join(STUDY_LABELS[r] for r in results)
+
+    # 标题必须是**固定**的：Streamlit 的 expander 没有 key，label 一变就等于换了个元素，
+    # 展开状态会退回折叠——切一下口径（哪怕只是想多看几档）整个册子就自己合上，
+    # 得重新点开。数字和口径因此放进第一行，不改标题。
+    with st.expander("生词本 · 按天翻回背过的词", expanded=False):
         st.markdown(_PICK_CSS, unsafe_allow_html=True)
+        st.radio(
+            "哪些结果算「想再过一遍」",
+            scope_labels,
+            index=scope,
+            horizontal=True,
+            key=PICK_SCOPE,
+            help="越往右越宽。默认只算「忘了」，跟「累计生词」一致；"
+            "往右走会把「吃力」「想起」「秒答」也翻出来，用来成批重过一遍。",
+        )
+        if not total:
+            st.caption(
+                "这个口径下还没有词。背单词时标「忘了 / 吃力 / 想起 / 秒答」的结果会按天归到这里；"
+                "把上面的单选往左调，范围会变窄。"
+            )
+            return
         st.caption(
-            "按你**最后一次**标「忘了」的那一天归堆，一个词只出现一次，"
-            "所以标成掌握它就彻底不在这里了。"
+            f"**{total} 个词**，跨 {len(days)} 天 · 口径「{marks}」。"
+            f"按你最后一次结果落在这些档位的那一天归堆，一个词只出现一次。"
         )
         years = sorted({day[:4] for day in days}, reverse=True)
         months = sorted({day[5:7] for day in days}, reverse=True)
@@ -1080,7 +1117,7 @@ def _review_book(
         month = c2.selectbox("月", months, format_func=lambda m: f"{int(m)} 月", key="pick-month")
         picked_month = [day for day in days if day[:4] == year and day[5:7] == month]
         if not picked_month:
-            st.caption(f"{year} 年 {int(month)} 月没有生词。")
+            st.caption(f"{year} 年 {int(month)} 月没有词。")
 
         for day in picked_month:
             words = byday[day]
@@ -1111,6 +1148,11 @@ def _review_book(
         if len(picked) > 6:
             shown += f" 等 {len(picked)} 个"
         st.caption(f"已选 {len(picked)} 个：{shown}")
+        if scope != 0:
+            st.caption(
+                "这个口径是「背过的全部」，所以「标记为已掌握」暂时不可用——"
+                "想整理生词，把上面的单选调回「只算忘了」。"
+            )
         d1, d2 = st.columns(2)
         d1.button(
             f"用这 {len(picked)} 个词排成下一批",
@@ -1124,7 +1166,12 @@ def _review_book(
             use_container_width=True,
             on_click=_master_words,
             args=(picked,),
-            help="补一条「想起来了」：不再出现在生词本和累计生词里。历史不会被删。",
+            # 宽口径下列表本来就是「背过的全部」，标成掌握也不会让它消失，
+            # 按下去只会让人以为没生效——所以干脆禁用，并在下面说明该往哪调。
+            disabled=scope != 0,
+            help="补一条「想起来了」：不再出现在生词本和累计生词里。历史不会被删。"
+            if scope == 0
+            else "只在「只算忘了」下有效：宽口径本来就把背过的词全列出来，标了也不会消失。",
         )
         d3, d4 = st.columns(2)
         go = d3.button(
