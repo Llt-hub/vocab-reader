@@ -829,12 +829,16 @@ def main() -> int:
     # 昨天忘了、今天秒答：生词本里不该还留着它（口径跟 pending() 一致）
     seed_log2.append("tentative", "b-y", result="unknown", ts=f"{yesterday}T20:00:00+08:00")
     seed_log2.append("tentative", "b-t", result="easy", ts=f"{today}T09:20:00+08:00")
+    # 「吃力」的一个词：默认口径不收，切到「+ 吃力」才出现
+    seed_log2.append("sincere", "b-t", result="hard", ts=f"{today}T09:30:00+08:00")
 
     at19 = new_app()
     assert not at19.exception, at19.exception
     books = [e.label for e in at19.expander]
-    assert "生词本 · 5 个词还没想起来（跨 2 天）" in books, books
-    assert "生词本 · 6 个" not in "".join(books), "标过秒答的词不该还在生词本里"
+    assert "生词本 · 按天翻回背过的词" in books, books
+    line19 = " ".join(str(c.value) for c in at19.caption)
+    assert "5 个词" in line19 and "跨 2 天" in line19 and "口径「忘了」" in line19, line19
+    assert "6 个词" not in line19, "标过秒答的词不该还在生词本里"
 
     key19 = f"pick-{today}-abandon"
     [c for c in at19.checkbox if c.key == key19][0].set_value(True).run()
@@ -865,10 +869,31 @@ def main() -> int:
 
     [b for b in at19.button if str(b.label) == "标记为已掌握"][0].click().run()
     assert not at19.exception, at19.exception
-    books = [e.label for e in at19.expander]
-    assert "生词本 · 2 个词还没想起来（跨 1 天）" in books, books
-    assert not studymod.EventLog().unknown_by_day().get(today), "标成掌握后当天不该还有词"
+    line19 = " ".join(str(c.value) for c in at19.caption)
+    assert "2 个词" in line19 and "跨 1 天" in line19, line19
+    assert not studymod.EventLog().words_by_day().get(today), "标成掌握后当天不该还有词"
     print("  [ok] 标成掌握：5 → 2，历史一条不删")
+
+    print("19b) 口径可调：「+ 吃力」把吃力的词也翻出来，宽口径下禁用「标记为已掌握」（V0.7.49）")
+    scope19 = [r for r in at19.radio if "哪些结果算" in str(r.label)][0]
+    scope19.set_value("+ 吃力").run()
+    assert not at19.exception, at19.exception
+    line19 = " ".join(str(c.value) for c in at19.caption)
+    assert "3 个词" in line19 and "跨 2 天" in line19 and "口径「忘了 + 吃力」" in line19, line19
+    # 勾一个才出动作区：宽口径下这个按钮必须是禁用的，并按说明指回窄口径
+    [c for c in at19.checkbox if c.key == f"pick-{today}-sincere"][0].set_value(True).run()
+    assert not at19.exception, at19.exception
+    marks19 = [b for b in at19.button if str(b.label) == "标记为已掌握"]
+    assert marks19 and marks19[0].disabled is True, f"宽口径下这个按钮必须禁用：{marks19}"
+    assert any("调回「只算忘了」" in str(c.value) for c in at19.caption), "要说清往哪调"
+    print("  [ok] 3 个词（含 hard）、口径写进第一行、按钮自解释地禁用")
+
+    scope19 = [r for r in at19.radio if "哪些结果算" in str(r.label)][0]
+    scope19.set_value("+ 秒答").run()
+    assert not at19.exception, at19.exception
+    line19 = " ".join(str(c.value) for c in at19.caption)
+    assert "8 个词" in line19 and "口径「忘了 + 吃力 + 想起 + 秒答」" in line19, line19
+    print("  [ok] + 秒答：连标过秒答的 tentative、标过想起/秒答的词全翻出来，共 8 个")
 
     print("\n全部通过")
     return 0

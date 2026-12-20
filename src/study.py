@@ -272,24 +272,29 @@ class EventLog:
         words = [word for _, word in stuck]
         return words[:limit] if limit else words
 
-    def unknown_by_day(self) -> dict[str, list[str]]:
-        """生词本：还没想起来的词，按「最后一次标成忘了」的那一天分组（V0.7.48）。
+    def words_by_day(self, results: tuple[str, ...] = ("unknown",)) -> dict[str, list[str]]:
+        """生词本：按「最后一次标成哪种结果」的那一天分组（V0.7.48 / V0.7.49）。
 
-        为什么不按「每次标忘了都列一遍」：同一个词连背三天就在三个日期下各出现一次，
+        `results` 是「哪些结果算进这本册子」。默认只有 `unknown`（没想起来）；
+        owner 提了「不认识的词不该止于『忘了』——吃力、想起、甚至秒答也可以被当成
+        要再过一遍的基准，这个该让用户选」，所以做成参数，由界面上的四档递增单选决定。
+
+        为什么不按「每次标了都列一遍」：同一个词连背三天就在三个日期下各出现一次，
         页面上看着是三个词、勾选时会撞车、「全选当天」也说不清到底选了几遍。
         **一个词只归到最后一次那天**，就只有一个位置，标成掌握也就从清单里消失。
 
         日期取事件时间戳前 10 位——流水按 +08:00 写（见 `_mark` 与 `schedule`），
-        前缀就是本地日期；跟 `pending()` 一样只看每个词的最后一条，口径完全一致。
+        前缀就是本地日期；只看每个词的最后一条，跟 `pending()` 同一个口径。
 
         返回的日期不排序，词按字母序：调用方要「最近的在前」自己倒着走。
         """
+        keep = set(results)
         last: dict[str, dict] = {}
         for row in self.read_all():
             last[row["word_id"]] = row
         out: dict[str, list[str]] = {}
         for word, row in last.items():
-            if row["result"] != "unknown":
+            if row["result"] not in keep:
                 continue
             day = str(row.get("event_ts", ""))[:10]
             if len(day) != 10:
