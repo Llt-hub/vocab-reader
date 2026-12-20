@@ -931,6 +931,73 @@ def main() -> int:
         "本地版冒出「这个站点是什么」了"
     print("  [ok] 本地版既没有串线提示，也没有「这个站点是什么」")
 
+    print("21) 上一词可以改分：改写同一行、不追加；口径说明跟着版本变（V0.7.52）")
+    use_secrets(READY_SECRETS)
+    # 先清掉续传文件：前面几组写过批次，不清的话这个新会话会直接接上旧批次
+    paths.STUDY_BATCHES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    paths.STUDY_BATCHES_FILE.write_text("", encoding="utf-8")
+    at21 = new_app()
+    if book is None:
+        print("  [skip] 没有词书，跳过背词相关断言")
+    else:
+        [s for s in at21.slider if s.label == "这一批背几个"][0].set_value(6).run()
+        [b for b in at21.button if str(b.label) == "开始这一批"][0].click().run()
+        words21 = at21.session_state["study_batch"]["words"]
+        assert not [b for b in at21.button if "上一词" in str(b.label)], "第一张不该有「上一词」"
+
+        # 这一批在临时流水里是全新的，先记两个「忘了」
+        for _ in range(2):
+            [b for b in at21.button if str(b.label) == "忘了"][0].click().run()
+        assert at21.session_state["study_batch"]["index"] == 2, at21.session_state["study_batch"]
+        bid21 = at21.session_state["study_batch"]["id"]
+        # 这个临时流水里前面几组造过假事件（b-t / b-y / history），只数本批次的行
+        mine21 = [r for r in studymod.EventLog().read_all() if r["batch_id"] == bid21]
+        assert len(mine21) == 2, mine21
+        before21 = len(studymod.EventLog().read_all())
+
+        # 回上一格：出现「刚才记的是忘了」，并且给一条「不改了」的出路
+        [b for b in at21.button if "上一词" in str(b.label)][0].click().run()
+        assert at21.session_state["study_batch"]["index"] == 1
+        assert "这一张刚才记的是「忘了」" in texts(at21), texts(at21)[-500:]
+        assert any("不改了" in str(b.label) for b in at21.button), [str(b.label) for b in at21.button]
+        print("  [ok] 回退一格：写明「刚才记的是忘了」，并给「不改了，回到刚才那一张」")
+
+        # 重选一档 → 改掉那条，并且自动前进
+        [b for b in at21.button if str(b.label) == "吃力"][0].click().run()
+        assert at21.session_state["study_batch"]["index"] == 2, "改完要前进，不能停在这一张"
+        rows21 = studymod.EventLog().read_all()
+        assert len(rows21) == before21, f"改分不该多出一行：{before21} → {len(rows21)}"
+        target21 = [r for r in rows21 if r["word_id"] == studymod.normalize_token(words21[1])]
+        assert len(target21) == 1 and target21[0]["result"] == "hard", target21
+        print(f"  [ok] 改成「吃力」：{words21[1]} 那一行被改写，流水仍是 {len(rows21)} 行")
+
+        # 「不改了」只前进，不碰流水
+        [b for b in at21.button if "上一词" in str(b.label)][0].click().run()
+        [b for b in at21.button if "不改了" in str(b.label)][0].click().run()
+        assert at21.session_state["study_batch"]["index"] == 2
+        assert len(studymod.EventLog().read_all()) == before21
+        print("  [ok] 「不改了」只前进，流水一条不动")
+
+        # 口径说明：本地版指路到「历史」，托管版只陈述「暂时改不了」
+        caps21 = [str(c.value) for c in at21.caption]
+        assert any("默认把标「忘了」的词算作这一批的生词" in c for c in caps21), caps21[-6:]
+        assert any("去「历史」页顶部的生词本切口径" in c for c in caps21), caps21[-6:]
+        print("  [ok] 本地版：说明「默认只算忘了」并指路到历史页")
+
+        os.environ["VOCAB_READER_HOSTED"] = "1"
+        try:
+            # 同上：不清批次文件的话，这个新会话会接回刚才那一批，页面上就没有开始页了
+            paths.STUDY_BATCHES_FILE.write_text("", encoding="utf-8")
+            at21b = new_app()
+            [s for s in at21b.slider if s.label == "这一批背几个"][0].set_value(6).run()
+            [b for b in at21b.button if str(b.label) == "开始这一批"][0].click().run()
+            caps21b = [str(c.value) for c in at21b.caption]
+            assert any("线上版没有历史页，这条口径暂时改不了" in c for c in caps21b), caps21b[-6:]
+            assert not any("去「历史」页顶部" in c for c in caps21b), "托管版不该指路到被禁用的页面"
+            print("  [ok] 托管版：只说「暂时改不了」，不指路到不存在的历史页")
+        finally:
+            os.environ.pop("VOCAB_READER_HOSTED", None)
+
     print("\n全部通过")
     return 0
 
