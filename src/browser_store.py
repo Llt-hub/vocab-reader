@@ -20,7 +20,9 @@ import json
 
 STATE_VERSION = 1
 MAX_EVENTS = 2000
-RESULTS = ("known", "unknown")
+# 四档评分（V0.7.46）：白名单必须跟着 `study.RESULTS` 走，否则备份里只会留下
+# 认识 / 不认识两种，恢复后的复习历史被压平成两档。
+RESULTS = ("known", "unknown", "hard", "easy")
 
 
 def dumps(

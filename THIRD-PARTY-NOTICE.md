@@ -26,3 +26,14 @@ ECDICT 以 **MIT License** 发布（Copyright (c) 2017 Linwei），其 `LICENSE`
 - `data/study/cet4.json` / `cet6.json`（`tools/build_wordbook.py`）是从上面那份 `tags.json`
   再筛一遍得到的词名子集（只留词名，不含释义与排名），同属 ECDICT 的衍生数据，随 MIT 一并分发。
   `data/study/wordbook-excluded.csv` 记录了被剔掉的 11 个词与理由，也一并随 MIT 分发。
+
+## 运行时依赖里的第三方代码
+
+下面这些随 `pip install -r requirements.txt` 一起装上，**不在本仓库内分发**，各自的许可照原样适用。
+
+- **Py-FSRS**（`fsrs`，https://github.com/open-spaced-repetition/py-fsrs）—— FSRS-6 间隔重复算法的 Python 实现，
+  **MIT License**（Copyright (c) 2024 open-spaced-repetition）。本项目只用它算「这个词下次该哪天再见」
+  （`src/schedule.py`）：用官方 21 个默认参数、**不训练、不修改其代码**，
+  并显式关掉学习步（`learning_steps=()`）与间隔抖动（`enable_fuzzing=False`）——这两处是本项目自己的选择，
+  不是库的默认行为，别拿本项目的用法去推测上游默认值。
+- **Streamlit**（MIT）、**streamlit-js-eval**（MIT，仅用于浏览器备份）同属依赖；许可随各自发行包附带。

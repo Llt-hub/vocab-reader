@@ -16,6 +16,11 @@ tomli>=2.0; python_version < "3.11"
 # 把「批次 + 事件」镜像到用户那头才能「第二天回来还在」。没装也能跑，只是不备份。
 streamlit-js-eval>=1.0
 
+# 复习调度（V0.7.46）：FSRS-6 的开源实现，MIT，纯 Python，只依赖 typing-extensions。
+# 只用它的默认参数、不做参数训练；**必须** Scheduler(learning_steps=()) 关掉学习步，
+# 否则第一次标完「想起」会要求你 10 分钟后再来（见 src/schedule.py 顶部注释）。
+fsrs>=6.3
+
 # 可选：装了 nltk 会用 WordNet 做词形还原（覆盖率判定更准），
 # 不装也能跑，只是退回到规则匹配。需要时手动装：
 #   pip install nltk

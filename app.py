@@ -26,7 +26,7 @@ import streamlit as st
 from streamlit import runtime
 
 from src import (browser_store, chunks, cli, candidates, config, difficulty, highlight, hosted, importer,
-                 lexicon, ocr, paths, pricing, records, study, translate)
+                 lexicon, ocr, paths, pricing, records, schedule, study, translate)
 
 # 实测的「一篇大概多少钱」（元/篇）：20 个词、关思考、含补轮，数据在 docs/06 §2.3。
 # 它只用来在选择器旁边给个量级，**不参与计价**——真正记账看 token 用量（pricing.py）。
@@ -583,6 +583,32 @@ _GLOSS_CSS = """
 </style>
 """
 
+# 四档评分按钮在小屏上必须**待在一行**（V0.7.46）。
+# Streamlit 的 columns 在 640px 以下会把每一列撑满整行，四个按钮就变成四行竖排——
+# 背一个词要来回滚四次，还得重新找「哪个是哪个」。这里只对本卡片生效，
+# 不动全局 columns 的行为（生成页那边的横排在手机上堆叠是对的）。
+_STUDY_CSS = """
+<style>
+@media (max-width: 640px) {
+  .st-key-study-rate [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+  }
+  .st-key-study-rate [data-testid="stColumn"],
+  .st-key-study-rate [data-testid="column"] {
+    min-width: 0 !important;
+    flex: 1 1 0 !important;
+    width: auto !important;
+  }
+  .st-key-study-rate button {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    min-width: 0 !important;
+  }
+}
+</style>
+"""
+
 
 def _gloss_line(row: dict[str, str]) -> str:
     """一行释义：**词** /音标/ 词性　中文。词典缺项就不写那一段，别堆一串破折号。"""
@@ -1017,6 +1043,16 @@ STUDY_SIZE_DEFAULT = 12
 STUDY_AUTO_RANGE = (8, 30)
 STUDY_AUTO_DEFAULT = 17
 
+# 四档评分（V0.7.46）：`(事件里的值, 按钮字, 一句话说明, 悬停解释)`。
+# 顺序从差到好，和最左边「忘了」→ 最右边「秒答」的直觉一致。
+# `known` 仍是主按钮（type="primary"）：一次就记住的词占多数，默认手该落在中间偏右。
+STUDY_RATINGS = (
+    ("unknown", "忘了", "完全想不起来", "完全想不起来，或者想成了别的词"),
+    ("hard", "吃力", "想起来了但很费劲", "想起来了，但卡了好一会儿、很勉强"),
+    ("known", "想起", "稍想一下就出来", "稍想一下就想起来了"),
+    ("easy", "秒答", "不用想、一眼认出", "不用想，看到就知道，几乎没停顿"),
+)
+
 
 def _study_books() -> dict[str, study.Wordbook]:
     """能选的词书。词书文件缺失就少一项，不报错——clone 下来没跑构建也能用「我贴的词」。"""
@@ -1029,12 +1065,27 @@ def _study_books() -> dict[str, study.Wordbook]:
 
 
 def _study_start(pool: list[str], n: int, book: str = "") -> None:
-    """开一批：待学的优先（没学过 + 上次不认识），已认识的垫底。
+    """开一批：先插今天到期的复习词，剩下的名额给新词。
+
+    为什么到期词要占名额（V0.7.46）：不清掉到期的词，它们会一直排在队尾，
+    越堆越多，最后整批都是「该复习的」——那就不是背单词，是在还债。
+    为什么只占一半：占满的话某个词背得越多越见不到新词，学习曲线会停在那里。
+    只占一半，剩下的一半永远留给没见过的词，这才是「学和复习同时在动」。
 
     批次本身要落盘（V0.7.42）：事件流水只有「标了什么」，不足以在刷新后接上
     「这一批本来是哪几个词、下一个是谁」。写失败不该让背词开始不了，所以吞掉异常。
     """
-    words = study.pick_batch(pool, n, summary=study.EventLog().summarize())
+    log = study.EventLog()
+    pool_set = set(pool)
+    due_now = [word for word, _when in schedule.due_words(log.read_all()) if word in pool_set]
+    cap = min(len(due_now), max(1, n // 2))  # 「到期最多占一半」，一个名额时也给一个
+    due_picked = due_now[:cap]
+    due_set = set(due_picked)
+    words = due_picked + study.pick_batch(
+        [w for w in pool if w not in due_set],
+        n - len(due_picked),
+        summary=log.summarize(),
+    )
     batch_id = study.new_batch_id()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
     st.session_state[STUDY_BATCH] = {
@@ -1043,6 +1094,7 @@ def _study_start(pool: list[str], n: int, book: str = "") -> None:
         "index": 0,
         "started_at": started_at,
         "book": book,
+        "due": due_picked,
     }
     st.session_state[STUDY_REVEAL] = False
     st.session_state.pop(STUDY_SKIP_RESTORE, None)
@@ -1201,7 +1253,7 @@ def _study_reveal() -> None:
 
 
 def _study_mark(result: str) -> None:
-    """记一次「认识 / 不认识」，翻到下一张。回调先于重跑执行，所以翻转是即时的。"""
+    """记一次评分（四档，V0.7.46），翻到下一张。回调先于重跑执行，所以翻转是即时的。"""
     batch = st.session_state.get(STUDY_BATCH)
     if not batch or batch["index"] >= len(batch["words"]):
         return
@@ -1226,21 +1278,35 @@ def _record_when(name: str) -> str:
     return meta.when() if meta else ""
 
 
-def _study_today() -> tuple[int, int, int]:
-    """今天背了几个（认识 / 不认识）。纯本地读流水，0 请求。"""
+def _study_counts(counts: dict[str, int]) -> str:
+    """把四档计数写成一句人话；0 个的档位不出现，免得一行里全是零。"""
+    labels = {result: label for result, label, _a, _b in STUDY_RATINGS}
+    parts = [f"{counts[result]} 个{labels[result]}" for result, *_ in STUDY_RATINGS if counts.get(result)]
+    return "、".join(parts) if parts else "0 个"
+
+
+def _study_today() -> tuple[int, dict[str, int]]:
+    """今天背了几个、四档各几个。纯本地读流水，0 请求。"""
     today = datetime.now().astimezone().date().isoformat()
     rows = [r for r in study.EventLog().read_all() if str(r.get("event_ts", ""))[:10] == today]
-    known = sum(1 for r in rows if r["result"] == "known")
-    return len(rows), known, len(rows) - known
+    counts = {result: 0 for result in study.RESULTS}
+    for row in rows:
+        counts[row["result"]] = counts.get(row["result"], 0) + 1
+    return len(rows), counts
 
 
-def _study_card(word: str) -> None:
+def _study_card(word: str, *, hist: dict | None = None) -> None:
     """一张卡：正面只有词和音标，释义点「看释义」才出来。
 
     音标不藏——它是读音，藏着也没法回想；释义藏着是为了先让人自己回忆一遍。
-    两个主按钮一直可见：熟练的人不用多点一次「看释义」，不确定的人随时能翻。
+
+    **四档而不是两档**（V0.7.46）：FSRS 要区分「想不起来」和「想起来但很吃力」，
+    否则同一个词永远只能拿两个极端，间隔会被拉长到它还记不住的那天。
+    代价是每次要多判断一次，所以每档都给一句人话，并且常显在按钮下面——
+    手机上没有 hover，只写 `help` 等于没写。
     """
     row = lexicon.display_rows([word], _lexicon())[0]
+    st.markdown(_STUDY_CSS, unsafe_allow_html=True)
     with st.container(border=True):
         st.markdown(
             f"<div style='font-size:2.6rem;font-weight:600;line-height:1.25;"
@@ -1248,15 +1314,31 @@ def _study_card(word: str) -> None:
             unsafe_allow_html=True,
         )
         st.caption(f"{row['音标']} ｜ {row['词性']}")
+        if hist and hist.get("count"):
+            days = schedule.days_since(hist["last"])
+            seen = "今天刚见过" if days == 0 else f"上次 {days} 天前"
+            st.caption(f"第 {hist['count'] + 1} 次见面 · {seen}")
         if st.session_state.get(STUDY_REVEAL):
             st.markdown(f"**{row['中文释义']}**")
         else:
-            st.caption("先在心里想一下它的意思，想不起来就点「看释义」。")
+            st.caption("先在心里想一下它的意思，想不起来就点下面的「看释义」。")
 
-    c1, c2, c3 = st.columns([1, 1, 1])
-    c1.button("认识", type="primary", use_container_width=True, on_click=_study_mark, args=("known",))
-    c2.button("不认识", use_container_width=True, on_click=_study_mark, args=("unknown",))
-    c3.button(
+    with st.container(key="study-rate"):
+        cols = st.columns(4, gap="small")
+        for col, (result, label, _desc, _help) in zip(cols, STUDY_RATINGS):
+            col.button(
+                label,
+                type="primary" if result == "known" else "secondary",
+                use_container_width=True,
+                help=_help,
+                on_click=_study_mark,
+                args=(result,),
+            )
+    st.caption(
+        "**忘了** 完全想不起来 ｜ **吃力** 想起来了但很费劲 ｜ "
+        "**想起** 稍想一下就出来 ｜ **秒答** 不用想、一眼认出"
+    )
+    st.button(
         "看释义",
         use_container_width=True,
         on_click=_study_reveal,
@@ -1343,9 +1425,9 @@ def _study_tab(
     if not batch:
         st.markdown("#### 先背一批，再用这批词生成文章")
         st.caption(
-            "词从词书里取，不用自己粘贴。标「不认识」的词不会丢——它会一直留在待学里，"
-            "下一批优先再出现，直到你点「认识」。这些词还会跨批次攒着，"
-            "所以背两轮、三轮之后可以把攒下的生词一次生成一篇文章。"
+            "词从词书里取，不用自己粘贴。标「忘了」的词不会丢——它会一直留在待学里，"
+            "下一批优先再出现，直到你想起来为止。想起来了都算过，只是「吃力」的词会更快再来找你。"
+            "这些词还会跨批次攒着，所以背两轮、三轮之后可以把攒下的生词一次生成一篇文章。"
         )
         labels = list(books) + [f"我从「生成」页贴的词（当前 {len(pasted_words)} 个）"]
         pick = st.radio("从哪取词", labels, horizontal=True, key=STUDY_BOOK)
@@ -1362,13 +1444,21 @@ def _study_tab(
             key=STUDY_SIZE,
             help="池子里还有待学的词时按这个数量取；不够就把剩下的全给你。",
         )
-        used, known, unknown = _study_today()
+        used, counts = _study_today()
         if used:
-            st.caption(f"今天已经背了 {used} 个：{known} 个认识、{unknown} 个还不认识。")
+            st.caption(f"今天已经背了 {used} 个：{_study_counts(counts)}。")
+        # 今天该复习的（FSRS 算的，V0.7.46）。这里只报数、不替人决定：
+        # 到期词会自己插进下一批的前半段，用户不用为了「清到期」另开一个流程。
+        due_today = [w for w, _when in schedule.due_words(log.read_all()) if w in set(pool)]
+        if due_today:
+            st.caption(
+                f"今天有 {len(due_today)} 个词到期该复习了。开下一批时会先把它们插进来，"
+                f"最多占一半名额（{max(1, n // 2)} 个），剩下的一半留给没见过的词。"
+            )
         stuck = log.pending()
         if stuck:
             st.caption(
-                f"手上还有 {len(stuck)} 个词没掌握（最新一次标了「不认识」，点过「认识」才算过）。"
+                f"手上还有 {len(stuck)} 个词没掌握（最新一次标了「忘了」，想起来过就算过）。"
                 "背到它们时会优先再出现。"
             )
 
@@ -1387,7 +1477,7 @@ def _study_tab(
         index: int = batch["index"]
         if index < len(words):
             st.progress(index / len(words), text=f"第 {index + 1} / {len(words)} 个")
-            _study_card(words[index])
+            _study_card(words[index], hist=schedule.history(log.read_all()).get(words[index]))
             if batch.get("restored"):
                 st.caption(
                     "接着上次那一批：刷新、关掉再回来都回到这一张（备份在你浏览器里，24 小时内有效）。"
@@ -1400,14 +1490,14 @@ def _study_tab(
         else:
             rows = [r for r in log.read_all() if r.get("batch_id") == batch["id"]]
             unknown_words = [r["word_id"] for r in rows if r["result"] == "unknown"]
-            known_n = len(rows) - len(unknown_words)
-            st.success(
-                f"这批 {len(words)} 个背完了：{known_n} 个认识，{len(unknown_words)} 个还不认识。"
-            )
+            counts = {result: 0 for result in study.RESULTS}
+            for row in rows:
+                counts[row["result"]] = counts.get(row["result"], 0) + 1
+            st.success(f"这批 {len(words)} 个背完了：{_study_counts(counts)}。")
             if unknown_words:
-                st.caption("这几个下一批会再出现：" + "、".join(f"`{w}`" for w in unknown_words))
+                st.caption("这几个下一批还会再出现：" + "、".join(f"`{w}`" for w in unknown_words))
 
-            # 「不认识」是累计的（V0.7.41）：生词跨批次攒着，攒到够一篇文章再生成。
+            # 「忘了」是累计的（V0.7.41）：生词跨批次攒着，攒到够一篇文章再生成。
             # 按词去重——第二轮又背到第一轮那个词，池子里还是一个。
             auto_n = int(st.session_state.get(STUDY_AUTO_N, STUDY_AUTO_DEFAULT))
             stuck = log.pending()
@@ -1415,7 +1505,7 @@ def _study_tab(
             if stuck:
                 tip = (
                     f"生词是累计的：连同前几批，现在手上有 {len(stuck)} 个词还没掌握，"
-                    "只要没点「认识」就一直留着。"
+                    "只要还是「忘了」就一直留着。"
                 )
                 if len(stuck) > len(take):
                     tip += f"一次最多带 {len(take)} 个，先挑最久没碰的。"
