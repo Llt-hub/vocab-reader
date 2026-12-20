@@ -65,6 +65,9 @@ model = "fake-model"
     encoding="utf-8",
 )
 
+# 托管版：`hosted` 走的是 st.secrets 顶层或 `VOCAB_READER_HOSTED` 环境变量（不看 SECRETS_FILE），
+# 所以测试里直接设环境变量最省事，用完在 finally 里清掉。
+
 # 多家的配置：deepseek 写了 model；zhipu 只填了 key（model 空，要靠 models.toml 补）；
 # ghost 既没 model、models.toml 里也没有候选，应当被排除在选择器外。
 MULTI_SECRETS = Path(tempfile.mkdtemp()) / "multi_secrets.toml"
@@ -894,6 +897,29 @@ def main() -> int:
     line19 = " ".join(str(c.value) for c in at19.caption)
     assert "8 个词" in line19 and "口径「忘了 + 吃力 + 想起 + 秒答」" in line19, line19
     print("  [ok] + 秒答：连标过秒答的 tentative、标过想起/秒答的词全翻出来，共 8 个")
+
+    print("20) 托管版首页顶部挂「这里的记录不分你我」，本地跑不出现（V0.7.50）")
+    use_secrets(READY_SECRETS)
+    os.environ["VOCAB_READER_HOSTED"] = "1"
+    try:
+        at20 = new_app()
+    finally:
+        os.environ.pop("VOCAB_READER_HOSTED", None)
+    assert not at20.exception, at20.exception
+    warns20 = [str(w.value) for w in at20.warning]
+    hit20 = [w for w in warns20 if "记录不分你我" in w]
+    assert hit20, f"托管版首页顶部没有这条说明：{warns20[:3]}"
+    assert "别人" in hit20[0] and "本地运行" in hit20[0], hit20[0]
+    # 历史页在托管版必须是禁用的：这条和上面那条是同一个结论，一起钉住
+    assert "在线版不保留历史" in texts(at20), "托管版历史页还是开的？"
+    print("  [ok] 提示在、说清了串线与「想在本地跑」，历史页同时仍是禁用的")
+
+    # 本地版（没 hosted 标记）不该出现这条：这句话对本地用户是纯噪音
+    at20b = new_app()
+    assert not at20b.exception, at20b.exception
+    assert not [w for w in at20b.warning if "记录不分你我" in str(w.value)], \
+        "本地版也冒出这条提示了"
+    print("  [ok] 本地版没有这条提示")
 
     print("\n全部通过")
     return 0
