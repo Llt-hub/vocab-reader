@@ -593,12 +593,34 @@ def main() -> int:
         assert at7.session_state["study_batch"].get("record"), "开关打开后，背完没有自动生成"
         body = texts(at7)
         assert "覆盖率" in body and "已保存" in body, body[-900:]
-        # 第二批也全标不认识：累计池必须比第一批大，且页面上的数字与底层算出来的一致
-        stuck_n = len(studymod.EventLog().pending())
-        assert stuck_n > 5, f"两批全标不认识，累计该超过 5 个，实际 {stuck_n}"
+        # 两批全标「忘了」：累计池必须比第一批大，而且刚进过文章的那些默认不再参与
+        # （V0.7.47）。所以这里的判据不是「累计 = pending()」，而是「累计 = pending() 去掉用过的」。
+        # 必须再跑一次渲染：按钮文案是在生成**之前**算出来的，同一次渲染里读到的还是旧数字。
+        at7.run()
+        assert not at7.exception, at7.exception
+        stuck_all = studymod.EventLog().pending()
+        assert len(stuck_all) > 5, f"两批全标忘了，累计该超过 5 个，实际 {len(stuck_all)}"
+        used = set()
+        for row in studymod.BatchLog().read_all():
+            if row.get("record"):
+                used.update(row.get("record_words") or [])
+        fresh = [w for w in stuck_all if w not in used]
         labels_now = [str(b.label) for b in at7.button]
-        assert any(f"用累计 {stuck_n} 个生词生成" in lab for lab in labels_now), labels_now
-        print(f"  [ok] 背完 {n_this} 个自动生成了文章（覆盖率与落盘都在），累计生词 {stuck_n} 个")
+        if fresh:
+            assert any(f"用累计 {len(fresh)} 个生词生成" in lab for lab in labels_now), labels_now
+            assert sum(1 for w in stuck_all if w in used) >= 1
+            print(f"  [ok] 背完 {n_this} 个自动生成；累计 {len(stuck_all)} 个生词里 "
+                  f"{len(stuck_all) - len(fresh)} 个已进过文章，默认只带 {len(fresh)} 个")
+        else:
+            # 全进过文章时，主按钮本来也不该出现（这一批已经生成过，V0.7.44 收在复选框后面）；
+            # 能证明「默认不带」的是那个复选框：它把「用过的 N 个」摆出来，默认不勾。
+            arms = [str(c.label) for c in at7.checkbox if "也带上已经写进文章的" in str(c.label)]
+            assert arms, [str(c.label) for c in at7.checkbox]
+            assert not [b for b in at7.button if "用累计" in str(b.label)], [
+                str(b.label) for b in at7.button
+            ]
+            print(f"  [ok] 背完 {n_this} 个自动生成；{len(stuck_all)} 个生词全进过文章，"
+                  f"只有「{arms[0]}」这个默认不勾的开关")
 
     print("13) 历史页与背单词页互不干扰：背词事件不写进生成记录")
     metas_after = len(list((paths.RECORDS_DIR).glob("*.md")))
@@ -729,6 +751,66 @@ def main() -> int:
     assert batch["words"][:3] == picked, "到期词要排在这一批的最前面"
     assert all(w in seed for w in picked), picked
     print(f"  [ok] 6 个到期、6 个名额只插 3 个，且排在最前：{picked}")
+
+    print("17) 「再来一批」点一次就够：连跑两次渲染，都不许把刚丢的批次接回来（V0.7.47）")
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    at14 = new_app()
+    [s for s in at14.slider if s.label == "这一批背几个"][0].set_value(6).run()
+    [b for b in at14.button if str(b.label) == "开始这一批"][0].click().run()
+    for _ in range(6):
+        [b for b in at14.button if str(b.label) == "想起"][0].click().run()
+    assert any(str(b.label) == "再来一批" for b in at14.button), [str(b.label) for b in at14.button]
+
+    [b for b in at14.button if str(b.label) == "再来一批"][0].click().run()
+    assert any(str(b.label) == "开始这一批" for b in at14.button), "第一次点击后应当回到开始页"
+    # 关键：再跑一次（真页面上是浏览器备份组件写完又触发的那次重跑）。
+    # 老实现只用一个一次性的 SKIP 标记，第一次重跑就把它弹掉了，第二次重跑会把
+    # `batches.jsonl` 里那批重新接回来 —— 用户看到的就是「点了没反应，得点两次」。
+    at14.run()
+    assert not at14.exception, at14.exception
+    assert any(str(b.label) == "开始这一批" for b in at14.button), "重跑一次又把旧批次接回来了"
+    assert not at14.session_state.get("study_batch"), at14.session_state.get("study_batch")
+    print("  [ok] 点一次 + 再重跑一次，都停在开始页，没有被自动接回")
+
+    print("18) 已经写进文章的生词默认不再带，勾一下才带（V0.7.47）")
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    seed = ["abandon", "ability", "abnormal"]
+    old_ts = (datetime.now().astimezone() - timedelta(days=3)).isoformat(timespec="seconds")
+    seed_log = studymod.EventLog()
+    for word in seed:
+        seed_log.append(word, "old-batch", result="unknown", ts=old_ts)
+    seed_batches = studymod.BatchLog()
+    seed_batches.start("old-batch", seed, ts=old_ts)
+    seed_batches.attach("old-batch", record="20260101-000000.md", record_words=seed[:2])
+    at15 = new_app()
+    assert not at15.exception, at15.exception
+    [s for s in at15.slider if s.label == "这一批背几个"][0].set_value(6).run()
+    [b for b in at15.button if str(b.label) == "开始这一批"][0].click().run()
+    for _ in range(6):
+        [b for b in at15.button if str(b.label) == "忘了"][0].click().run()
+
+    stuck_all = seed_log.pending()
+    used = set()
+    for row in seed_batches.read_all():
+        if row.get("record"):
+            used.update(row.get("record_words") or [])
+    fresh = [w for w in stuck_all if w not in used]
+    assert len(used) == 2 and len(stuck_all) > len(fresh), (used, stuck_all)
+    labels = [str(b.label) for b in at15.button]
+    assert any(f"用累计 {len(fresh)} 个生词生成" in lab for lab in labels), labels
+    arm = [c for c in at15.checkbox if "也带上已经写进文章的" in str(c.label)]
+    assert arm and arm[0].value is False, "默认必须不勾"
+    print(f"  [ok] 默认只带 {len(fresh)} 个（{len(stuck_all) - len(fresh)} 个已进过文章，不勾就不带）")
+
+    arm[0].set_value(True).run()
+    assert not at15.exception, at15.exception
+    labels = [str(b.label) for b in at15.button]
+    assert any(f"用累计 {len(stuck_all)} 个生词生成" in lab for lab in labels), labels
+    print(f"  [ok] 勾上之后回到 {len(stuck_all)} 个")
 
     print("\n全部通过")
     return 0
