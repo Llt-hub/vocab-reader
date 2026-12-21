@@ -26,7 +26,8 @@ import streamlit as st
 from streamlit import runtime
 
 from src import (browser_store, chunks, cli, candidates, config, difficulty, export_ui, highlight, hosted,
-                 importer, lexicon, ocr, paths, pricing, records, schedule, study, translate)
+                 importer, lexicon, ocr, paths, pricing, progress, records, schedule, study,
+                 translate)
 
 # 实测的「一篇大概多少钱」（元/篇，20 个词上下、含补轮）：(快速档, 开思考档)，None = 这一档没实测。
 # 只有 qwen3.8-flash 两档在同一批 17 词上量过（06 §2.49：0.0013 / 0.0158），其余都只量过开思考（06 §2.1）。
@@ -1783,6 +1784,109 @@ def _study_today() -> tuple[int, dict[str, int]]:
     return len(rows), counts
 
 
+def _week_bars(days: list[progress.Day]) -> str:
+    """最近 7 天的一排竖条，纯 HTML：没有新依赖，手机上也能按比例看。
+
+    空白天画一根 6px 的浅灰短柱而不是省略——**时间轴要连续**，跳过空白天会把
+    「断了三天」压成相邻两根柱子，看着像天天都在背。
+    """
+    names = "一二三四五六日"
+    peak = max((d.marks for d in days), default=0) or 1
+    cells = []
+    for item in days:
+        height = 6 + round(46 * item.marks / peak) if item.marks else 6
+        color = "#4C78A8" if item.marks else "#DBE0E6"
+        last = item.day == days[-1].day
+        tail = "font-weight:600;color:#26292e" if last else "color:#8a8f98"
+        cells.append(
+            "<div style='flex:1;display:flex;flex-direction:column;"
+            "justify-content:flex-end;align-items:center;gap:3px'>"
+            f"<div style='font-size:.7rem;{tail}'>{item.marks or '&nbsp;'}</div>"
+            f"<div style='width:100%;max-width:26px;height:{height}px;background:{color};"
+            "border-radius:3px'></div>"
+            f"<div style='font-size:.7rem;{tail}'>周{names[item.day.weekday()]}</div>"
+            "</div>"
+        )
+    return (
+        "<div style='display:flex;align-items:flex-end;gap:4px;height:96px;"
+        "margin:.35rem 0 .1rem'>" + "".join(cells) + "</div>"
+    )
+
+
+def _study_progress(
+    *,
+    on_hosted: bool,
+    due_tomorrow: int = 0,
+    pool_size: int = 0,
+) -> None:
+    """学习进度回看（V0.7.61）：连续几天、本周几个词、忘了多少、最近 7 天的形状。
+
+    **不新增存储**：全部从事件流水现算（`src/progress.py`），和「只复习今天到期的词」
+    同一个思路——流水里已经有词、档位、时间，再存一份每日汇总只会多一个会和流水
+    对不上的真相来源。
+
+    托管版第一句必须说清这些数是**所有人合起来的**：共用容器、没有账号体系，
+    不写清楚的话「连续 3 天」会被当成自己的纪录。
+    """
+    rows = study.EventLog().read_all()
+    snap = progress.collect(rows)
+    if not snap.total_marks:
+        st.caption(
+            "背几个词之后，这里会告诉你：连续背了几天、本周几个词、忘了多少、"
+            "最近 7 天长什么样。数字全从已有的记录现算，不另存。"
+        )
+        return
+
+    who = "这台站点的记录（所有人合起来）" if on_hosted else "你的学习记录"
+    head = f"📈 {who}：连续 {progress.streak_text(snap)} · 本周 {snap.week_words} 个词"
+    with st.expander(head, expanded=False):
+        if on_hosted:
+            st.caption(
+                "线上是共用容器、没有账号体系：下面这些数字来自**所有人的流水**，不是你自己那份。"
+                "要一份只属于你的记录，在本地跑这份代码。"
+            )
+        # 三个数字用一排 HTML，不用 st.metric：`st.columns(3)` 在手机 390 宽下会
+        # 一列一列往下堆，三个大数字铺满三屏，柱子要滑半天才看得到。
+        cards = (
+            ("连续", f"{snap.streak} 天" if snap.streak else "—",
+             f"今天已背 {snap.today_words} 个" if snap.today_marks else "今天还没背",
+             "#2f8f4e" if snap.today_marks else "#8a8f98"),
+            ("本周", f"{snap.week_words} 个词", f"{snap.week_marks} 次标记", "#8a8f98"),
+            ("本周忘了", f"{snap.week_forget_rate:.0%}",
+             f"{snap.week_forgotten}/{snap.week_marks} 次", "#8a8f98"),
+        )
+        st.markdown(
+            "<div style='display:flex;gap:8px;margin:.35rem 0 .1rem'>"
+            + "".join(
+                "<div style='flex:1;min-width:0'>"
+                f"<div style='font-size:.72rem;color:#8a8f98'>{name}</div>"
+                f"<div style='font-size:1.45rem;font-weight:600;line-height:1.35'>{value}</div>"
+                f"<div style='font-size:.7rem;color:{tone}'>{note}</div>"
+                "</div>"
+                for name, value, note, tone in cards
+            )
+            + "</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(_week_bars(snap.recent(7)), unsafe_allow_html=True)
+        st.caption("最近 7 天，柱子上的数字是当天标了几次（同一个词标两次算两次）。")
+        tail = [
+            f"累计 {snap.total_words} 个词 / {snap.total_marks} 次标记",
+            f"有记录的 {snap.active_days} 天",
+            f"总体忘了率 {snap.total_forget_rate:.0%}"
+            if snap.total_marks
+            else "",
+        ]
+        if pool_size:
+            tail.insert(
+                0,
+                f"明天到期 {due_tomorrow} 个（当前词池 {pool_size} 个词）"
+                if due_tomorrow
+                else "明天没有到期的词",
+            )
+        st.caption(" · ".join(item for item in tail if item))
+
+
 def _study_card(word: str, *, hist: dict | None = None, on_hosted: bool = False) -> None:
     """一张卡：正面只有词和音标，释义点「看释义」才出来。
 
@@ -1991,6 +2095,22 @@ def _study_tab(
             disabled=not pool,
             on_click=_study_start,
             args=(pool, n, pick if pick in books else "pasted"),
+        )
+
+        # 进度回看在主按钮之后：它是回顾性信息，不该把「开始背」挤下去。
+        # 明天到期只数当前词池里的——和上面「今天有 N 个到期」同一个口径，
+        # 否则切到六级词集也会报四级的账。
+        st.divider()
+        tomorrow = datetime.now().astimezone().date() + timedelta(days=1)
+        pool_set = set(pool)
+        _study_progress(
+            on_hosted=on_hosted,
+            due_tomorrow=sum(
+                1
+                for word, when in schedule.due_words(log.read_all(), today=tomorrow)
+                if when.date() == tomorrow and word in pool_set
+            ),
+            pool_size=len(pool),
         )
 
     # —— 一批进行中 ——
