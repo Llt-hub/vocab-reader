@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import csv
+import pathlib
 import io
 import sys
 from pathlib import Path
@@ -109,5 +110,20 @@ assert list(csv.reader(io.StringIO(sparse)))[1] == ["lonely", "", "", ""], spars
 empty = export.words_csv([], [])
 assert list(csv.reader(io.StringIO(empty))) == [["单词", "音标", "词性", "释义"]], empty
 print("  [ok] 缺字段补空串，空词表只出表头")
+
+print("7) 界面里不许再指着已经拆掉的旧按钮名")
+app_src = (pathlib.Path(__file__).resolve().parent.parent / "app.py").read_text(
+    encoding="utf-8"
+)
+# 注释里留旧名字是允许的（那是「为什么改」的记录），只看真正的代码行
+code_only = "\n".join(
+    ln for ln in app_src.splitlines() if not ln.lstrip().startswith("#")
+)
+for stale in ("下载这篇（Markdown）", "下载这篇（markdown）", "下载这一篇"):
+    assert stale not in code_only, f"app.py 里还留着旧按钮名：{stale}"
+# 反过来，新的两个名字都得在（结果页与历史页各一份）
+assert app_src.count('"下载 .txt"') >= 2, "结果页与历史页都该有「下载 .txt」"
+assert app_src.count('"下载 .md"') >= 2, "结果页与历史页都该有「下载 .md」"
+print("  [ok] 旧按钮名已清干净，两页各有一对 .txt / .md")
 
 print("\n全部通过")

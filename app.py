@@ -846,20 +846,26 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
     # 两个都用 `st.download_button`，但用途不同（V0.7.57）：手机上打开 .md 只会看到
     # 一堆 `#`，所以给 .txt 当默认选择；.md 留给 Obsidian / Notion / 想留着排版的人。
     raw_text = path.read_text(encoding="utf-8")
-    d_md, d_txt = st.columns(2)
+    # 按钮名只写格式、说明放到下面一行（V0.7.58）：手机上是两列，每列不到 180px，
+    # 原来那句「下载 .txt（手机直接看）」会被折成三行，看起来像一堆字，反而不像按钮。
+    d_txt, d_md = st.columns(2)
     d_txt.download_button(
-        "下载 .txt（手机直接看）",
+        "下载 .txt",
         data=export.plain_text(raw_text),
         file_name=path.with_suffix(".txt").name,
         mime="text/plain",
         use_container_width=True,
     )
     d_md.download_button(
-        "下载 .md（带排版）",
+        "下载 .md",
         data=raw_text,
         file_name=path.name,
         mime="text/markdown",
         use_container_width=True,
+    )
+    st.caption(
+        "手机点「下载 .txt」，微信、备忘录、WPS 都能直接打开；"
+        "「下载 .md」是带排版的原文，电脑上更好看。"
     )
 
 
@@ -1306,7 +1312,11 @@ def _history_tab(
         # 而且容器一重启就清空，这份「历史」既不可靠也不该给外人看。
         st.info(
             "在线版不保留历史：这里每次重启都会清空，也避免别人看到你贴的词表。\n\n"
-            "生成完点「下载这篇（Markdown）」存到本地；想要完整历史，clone 下来在本机跑。"
+            # 这句话以前指着「下载这篇（Markdown）」，V0.7.57 之后那个按钮已经拆成
+            # 「下载 .txt（手机直接看）」与「下载 .md（带排版）」一对，旧名字留着就是坑：
+            # 手机上找不到按钮，会以为是离线版少做了什么。
+            "生成完在结果页下方点「下载 .txt」存到本地（想留排版就点旁边的「下载 .md」）；"
+            "想要完整历史，clone 下来在本机跑。"
         )
         return
     flash = st.session_state.pop(PICK_FLASH, None)
