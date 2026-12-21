@@ -111,19 +111,26 @@ empty = export.words_csv([], [])
 assert list(csv.reader(io.StringIO(empty))) == [["单词", "音标", "词性", "释义"]], empty
 print("  [ok] 缺字段补空串，空词表只出表头")
 
-print("7) 界面里不许再指着已经拆掉的旧按钮名")
-app_src = (pathlib.Path(__file__).resolve().parent.parent / "app.py").read_text(
-    encoding="utf-8"
-)
+print("7) 三处出口都走 src/export_ui.py，且不许再指着已经拆掉的旧按钮名")
+root = pathlib.Path(__file__).resolve().parent.parent
+srcs = {
+    "app.py": (root / "app.py").read_text(encoding="utf-8"),
+    "src/export_ui.py": (root / "src" / "export_ui.py").read_text(encoding="utf-8"),
+}
 # 注释里留旧名字是允许的（那是「为什么改」的记录），只看真正的代码行
-code_only = "\n".join(
-    ln for ln in app_src.splitlines() if not ln.lstrip().startswith("#")
-)
-for stale in ("下载这篇（Markdown）", "下载这篇（markdown）", "下载这一篇"):
-    assert stale not in code_only, f"app.py 里还留着旧按钮名：{stale}"
-# 反过来，新的两个名字都得在（结果页与历史页各一份）
-assert app_src.count('"下载 .txt"') >= 2, "结果页与历史页都该有「下载 .txt」"
-assert app_src.count('"下载 .md"') >= 2, "结果页与历史页都该有「下载 .md」"
-print("  [ok] 旧按钮名已清干净，两页各有一对 .txt / .md")
+code = {
+    name: "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    for name, text in srcs.items()
+}
+for name, text in code.items():
+    for stale in ("下载这篇（Markdown）", "下载这篇（markdown）", "下载这一篇"):
+        assert stale not in text, f"{name} 里还留着旧按钮名：{stale}"
+ui = code["src/export_ui.py"]
+assert '"下载 .txt"' in ui and '"下载 .md"' in ui, "export_ui 里得有这两个按钮"
+assert '"下载词表（.txt）"' in ui and '"下载词表（.csv）"' in ui, "词表两个出口也该在 export_ui"
+app = code["app.py"]
+assert app.count("export_ui.article_downloads") >= 2, "结果页与历史页都该调 article_downloads"
+assert "export_ui.words_downloads" in app, "生词本该调 words_downloads"
+print("  [ok] 旧名清干净；三处出口都走 export_ui")
 
 print("\n全部通过")

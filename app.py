@@ -25,7 +25,7 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import (browser_store, chunks, cli, candidates, config, difficulty, export, highlight, hosted,
+from src import (browser_store, chunks, cli, candidates, config, difficulty, export_ui, highlight, hosted,
                  importer, lexicon, ocr, paths, pricing, records, schedule, study, translate)
 
 # 实测的「一篇大概多少钱」（元/篇，20 个词上下、含补轮）：(快速档, 开思考档)，None = 这一档没实测。
@@ -843,29 +843,10 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
     if show_path:
         # 托管站点上这个路径在容器里（/mount/src/...），对访客没有意义，还会吓人一跳
         st.caption(f"已保存：{path}")
-    # 两个都用 `st.download_button`，但用途不同（V0.7.57）：手机上打开 .md 只会看到
-    # 一堆 `#`，所以给 .txt 当默认选择；.md 留给 Obsidian / Notion / 想留着排版的人。
-    raw_text = path.read_text(encoding="utf-8")
-    # 按钮名只写格式、说明放到下面一行（V0.7.58）：手机上是两列，每列不到 180px，
-    # 原来那句「下载 .txt（手机直接看）」会被折成三行，看起来像一堆字，反而不像按钮。
-    d_txt, d_md = st.columns(2)
-    d_txt.download_button(
-        "下载 .txt",
-        data=export.plain_text(raw_text),
-        file_name=path.with_suffix(".txt").name,
-        mime="text/plain",
-        use_container_width=True,
-    )
-    d_md.download_button(
-        "下载 .md",
-        data=raw_text,
-        file_name=path.name,
-        mime="text/markdown",
-        use_container_width=True,
-    )
-    st.caption(
-        "手机点「下载 .txt」，微信、备忘录、WPS 都能直接打开；"
-        "「下载 .md」是带排版的原文，电脑上更好看。"
+    # 两个出口：.txt 给手机（微信 / 备忘录 / WPS 都认纯文本），.md 留排版。
+    # 控件本体在 src/export_ui.py，三处出口共用一套写法。
+    export_ui.article_downloads(
+        path.read_text(encoding="utf-8"), path.stem, explain=True
     )
 
 
@@ -1255,24 +1236,9 @@ def _review_book(
         if text:
             st.code(text, language=None)
 
-        # V0.7.57：光「复制走」在手机上不好用——选区一拖就跑，粘到别处还常带格式。
-        # 直接给文件：.txt 一行一个词（粘进任何背词 App 都认），.csv 带音标与释义（WPS / Anki）。
-        d5, d6 = st.columns(2)
-        stamp = datetime.now().strftime("%Y%m%d")
-        d5.download_button(
-            "下载词表（.txt）",
-            data="\n".join(picked) + "\n",
-            file_name=f"vocab-{stamp}.txt",
-            mime="text/plain",
-            use_container_width=True,
-        )
-        d6.download_button(
-            "下载词表（.csv）",
-            data=export.words_csv(picked, lexicon.display_rows(picked, _lexicon())),
-            file_name=f"vocab-{stamp}.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
+        # 光「复制走」在手机上不好用——选区一拖就跑，粘到别处还常带格式。
+        # 直接给文件；控件本体在 src/export_ui.py。
+        export_ui.words_downloads(picked, _lexicon(), key_prefix="vw-")
 
         if go:
             with st.spinner(f"正在用 {len(picked)} 个词生成文章…"):
@@ -1376,25 +1342,9 @@ def _history_tab(
                 # 用的是 records.article（只要 `## 正文` 那段），因为 body 里还带着「词表：…」，
                 # 那批目标词正是分子，混进分母会让这里比结果页高出一截。
                 _difficulty_line(records.article(meta.text), with_help=False)
-                # 历史页同样给一份 .txt（V0.7.57）：手机上从「历史」点开一篇、
-                # 再下载一个 .md，打开还是源码。结果页与历史页的行为要一致，
-                # 否则用户会以为是「有的能看有的不能看」。
-                d_md, d_txt = st.columns(2)
-                d_txt.download_button(
-                    "下载 .txt",
-                    data=export.plain_text(meta.text),
-                    file_name=meta.path.with_suffix(".txt").name,
-                    mime="text/plain",
-                    key=f"dlt-{meta.stem}",
-                    use_container_width=True,
-                )
-                d_md.download_button(
-                    "下载 .md",
-                    data=meta.text,
-                    file_name=meta.path.name,
-                    mime="text/markdown",
-                    key=f"dl-{meta.stem}",
-                    use_container_width=True,
+                # 同一套按钮，key 按篇区分：一屏里可能同时展开好几篇。
+                export_ui.article_downloads(
+                    meta.text, meta.stem, key_prefix=f"h-{meta.stem}-"
                 )
 
 
