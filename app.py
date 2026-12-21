@@ -25,8 +25,8 @@ from pathlib import Path
 import streamlit as st
 from streamlit import runtime
 
-from src import (browser_store, chunks, cli, candidates, config, difficulty, highlight, hosted, importer,
-                 lexicon, ocr, paths, pricing, records, schedule, study, translate)
+from src import (browser_store, chunks, cli, candidates, config, difficulty, export, highlight, hosted,
+                 importer, lexicon, ocr, paths, pricing, records, schedule, study, translate)
 
 # 实测的「一篇大概多少钱」（元/篇，20 个词上下、含补轮）：(快速档, 开思考档)，None = 这一档没实测。
 # 只有 qwen3.8-flash 两档在同一批 17 词上量过（06 §2.49：0.0013 / 0.0158），其余都只量过开思考（06 §2.1）。
@@ -843,11 +843,23 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
     if show_path:
         # 托管站点上这个路径在容器里（/mount/src/...），对访客没有意义，还会吓人一跳
         st.caption(f"已保存：{path}")
-    st.download_button(
-        "下载这篇（Markdown）",
-        data=path.read_text(encoding="utf-8"),
+    # 两个都用 `st.download_button`，但用途不同（V0.7.57）：手机上打开 .md 只会看到
+    # 一堆 `#`，所以给 .txt 当默认选择；.md 留给 Obsidian / Notion / 想留着排版的人。
+    raw_text = path.read_text(encoding="utf-8")
+    d_md, d_txt = st.columns(2)
+    d_txt.download_button(
+        "下载 .txt（手机直接看）",
+        data=export.plain_text(raw_text),
+        file_name=path.with_suffix(".txt").name,
+        mime="text/plain",
+        use_container_width=True,
+    )
+    d_md.download_button(
+        "下载 .md（带排版）",
+        data=raw_text,
         file_name=path.name,
         mime="text/markdown",
+        use_container_width=True,
     )
 
 
@@ -1187,7 +1199,7 @@ def _review_book(
         picked = _picked_words(byday)
         st.divider()
         if not picked:
-            st.caption("勾几个词，这里会出现四种用法：排成下一批、标成掌握、拿去生成、复制走。")
+            st.caption("勾几个词，这里会出现这些用法：排成下一批、标成掌握、拿去生成、复制或下载带走。")
             return
         shown = "、".join(picked[:6])
         if len(picked) > 6:
@@ -1236,6 +1248,25 @@ def _review_book(
             text = None
         if text:
             st.code(text, language=None)
+
+        # V0.7.57：光「复制走」在手机上不好用——选区一拖就跑，粘到别处还常带格式。
+        # 直接给文件：.txt 一行一个词（粘进任何背词 App 都认），.csv 带音标与释义（WPS / Anki）。
+        d5, d6 = st.columns(2)
+        stamp = datetime.now().strftime("%Y%m%d")
+        d5.download_button(
+            "下载词表（.txt）",
+            data="\n".join(picked) + "\n",
+            file_name=f"vocab-{stamp}.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
+        d6.download_button(
+            "下载词表（.csv）",
+            data=export.words_csv(picked, lexicon.display_rows(picked, _lexicon())),
+            file_name=f"vocab-{stamp}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
 
         if go:
             with st.spinner(f"正在用 {len(picked)} 个词生成文章…"):
@@ -1335,12 +1366,25 @@ def _history_tab(
                 # 用的是 records.article（只要 `## 正文` 那段），因为 body 里还带着「词表：…」，
                 # 那批目标词正是分子，混进分母会让这里比结果页高出一截。
                 _difficulty_line(records.article(meta.text), with_help=False)
-                st.download_button(
-                    "下载这一篇",
+                # 历史页同样给一份 .txt（V0.7.57）：手机上从「历史」点开一篇、
+                # 再下载一个 .md，打开还是源码。结果页与历史页的行为要一致，
+                # 否则用户会以为是「有的能看有的不能看」。
+                d_md, d_txt = st.columns(2)
+                d_txt.download_button(
+                    "下载 .txt",
+                    data=export.plain_text(meta.text),
+                    file_name=meta.path.with_suffix(".txt").name,
+                    mime="text/plain",
+                    key=f"dlt-{meta.stem}",
+                    use_container_width=True,
+                )
+                d_md.download_button(
+                    "下载 .md",
                     data=meta.text,
                     file_name=meta.path.name,
                     mime="text/markdown",
                     key=f"dl-{meta.stem}",
+                    use_container_width=True,
                 )
 
 
