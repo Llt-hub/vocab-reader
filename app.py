@@ -2237,6 +2237,12 @@ def _study_tab(
                 want_all = c2.button(f"用整批 {len(words)} 个词生成", use_container_width=True)
             st.button("再来一批", use_container_width=True, on_click=_study_reset)
 
+            # 刚背完这一批，正是最想回看一眼的时候（今天累计多少、连续几天了）。
+            # 这里不报「明天到期」：`pool` 只在开始页那个分支里有，结束页拿不到当前词池，
+            # 与其给一个跨词书的糊涂数，不如不给——开始页那处已经写得够细。
+            st.divider()
+            _study_progress(on_hosted=on_hosted)
+
             # 自动生成：只在「刚背完这一批」的这一次渲染里触发，且只触发一次。
             # 默认关——自动花钱的事不该替人决定（03 §9.7）。
             auto_now = (
