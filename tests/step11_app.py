@@ -754,6 +754,42 @@ def main() -> int:
     assert batch["words"][:3] == picked, "到期词要排在这一批的最前面"
     assert all(w in seed for w in picked), picked
     print(f"  [ok] 6 个到期、6 个名额只插 3 个，且排在最前：{picked}")
+    print("16b) 只复习今天到期的词：全部给，不掺新词、不受名额限制（V0.7.56）")
+    paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
+    paths.STUDY_BATCHES_FILE = Path(tempfile.mkdtemp()) / "study" / "batches.jsonl"
+    use_secrets(EMPTY_SECRETS)
+    seed8 = list(book.words[:8])
+    old8 = (datetime.now().astimezone() - timedelta(days=10)).isoformat(timespec="seconds")
+    log8 = studymod.EventLog()
+    for word in seed8:
+        log8.append(word, "seed-review", result="unknown", ts=old8)
+    at16 = new_app()
+    assert not at16.exception, at16.exception
+    labels = [str(b.label) for b in at16.button]
+    assert f"只复习今天到期的 8 个词" in labels, labels
+    caps = [str(c.value) for c in at16.caption]
+    assert any("两种开法" in c for c in caps), caps[-6:]
+    print("  [ok] 开始页多一个「只复习今天到期的 8 个词」")
+
+    # 把「这一批背几个」调到 4：默认开法只能插 2 个到期词，复习按钮仍该给 8 个。
+    [s for s in at16.slider if s.label == "这一批背几个"][0].set_value(4).run()
+    labels = [str(b.label) for b in at16.button]
+    assert "只复习今天到期的 8 个词" in labels, labels
+    [b for b in at16.button if "只复习今天到期的" in str(b.label)][0].click().run()
+    batch16 = at16.session_state["study_batch"]
+    assert len(batch16["words"]) == 8, batch16["words"]
+    assert set(batch16["words"]) == set(seed8), (batch16["words"], seed8)
+    assert not batch16.get("due"), f"复习批不该再记「插队」：{batch16.get('due')}"
+    print(f"  [ok] 8 个到期词全进批（名额滑条只设 4），且没有标注插队：{batch16['words'][:3]}…")
+
+    for _ in range(8):
+        btns = [b for b in at16.button if str(b.label) == "想起"]
+        assert btns, [str(b.label) for b in at16.button]
+        btns[0].click().run()
+    assert "这批 8 个背完了" in texts(at16), texts(at16)[-500:]
+    assert not at16.exception, at16.exception
+    print("  [ok] 一批 8 个复习词能正常背完")
+
 
     print("17) 「再来一批」点一次就够：连跑两次渲染，都不许把刚丢的批次接回来（V0.7.47）")
     paths.STUDY_EVENTS_FILE = Path(tempfile.mkdtemp()) / "study" / "events.jsonl"
