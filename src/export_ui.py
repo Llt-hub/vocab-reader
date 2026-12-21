@@ -27,6 +27,7 @@ def article_downloads(
     stem: str,
     *,
     key_prefix: str = "",
+    translation: str = "",
     explain: bool = False,
 ) -> None:
     """一篇文章的两个出口：`.txt`（手机直接看）与 `.md`（带排版）。
@@ -34,45 +35,44 @@ def article_downloads(
     `stem` 是文件名主干（不带后缀），`data/records/20261221-101500.md` 传
     `20261221-101500`，两个按钮就各自叫 `.txt` / `.md`，不会出现
     `xxx.md.txt`。`key_prefix` 只在同一页有多个实例时要给（历史页每篇一份）。
+
+    `translation` 是会话里已经翻好的中文（V0.7.60）：非空时跟在正文后面、
+    隔 6 个空行；空串则原样导出，不会多出一段空白。
     """
+    txt = export.plain_text(markdown_text)
+    md = markdown_text
+    if translation.strip():
+        txt = export.with_translation(txt, translation)
+        md = export.with_translation(md, translation)
+
     left, right = st.columns(2)
-    kwargs = {"use_container_width": True}
-    if key_prefix:
-        left.download_button(
-            "下载 .txt",
-            data=export.plain_text(markdown_text),
-            file_name=f"{stem}.txt",
-            mime="text/plain",
-            key=f"{key_prefix}txt",
-            **kwargs,
-        )
-        right.download_button(
-            "下载 .md",
-            data=markdown_text,
-            file_name=f"{stem}.md",
-            mime="text/markdown",
-            key=f"{key_prefix}md",
-            **kwargs,
-        )
-    else:
-        left.download_button(
-            "下载 .txt",
-            data=export.plain_text(markdown_text),
-            file_name=f"{stem}.txt",
-            mime="text/plain",
-            **kwargs,
-        )
-        right.download_button(
-            "下载 .md",
-            data=markdown_text,
-            file_name=f"{stem}.md",
-            mime="text/markdown",
-            **kwargs,
-        )
+    txt_key = {"key": f"{key_prefix}txt"} if key_prefix else {}
+    md_key = {"key": f"{key_prefix}md"} if key_prefix else {}
+    left.download_button(
+        "下载 .txt",
+        data=txt,
+        file_name=f"{stem}.txt",
+        mime="text/plain",
+        use_container_width=True,
+        **txt_key,
+    )
+    right.download_button(
+        "下载 .md",
+        data=md,
+        file_name=f"{stem}.md",
+        mime="text/markdown",
+        use_container_width=True,
+        **md_key,
+    )
     if explain:
         st.caption(
             "第一颗是纯文本，手机上的微信、备忘录、WPS 都能直接打开；"
             "第二颗是带排版的原文，电脑上更好看。"
+            + (
+                "译文也在两个文件里，跟在正文后面、隔 6 个空行。"
+                if translation.strip()
+                else "点上面的「译整篇」，中文就会一起写进文件（跟在正文后面）。"
+            )
         )
 
 

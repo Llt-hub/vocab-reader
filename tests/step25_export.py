@@ -133,4 +133,34 @@ assert app.count("export_ui.article_downloads") >= 2, "结果页与历史页都�
 assert "export_ui.words_downloads" in app, "生词本该调 words_downloads"
 print("  [ok] 旧名清干净；三处出口都走 export_ui")
 
+print("8) 译文跟在正文后面、隔 6 个空行；没翻就不多空行")
+body = "第一段。\n\n第二段。\n"
+assert export.with_translation(body, "") == "第一段。\n\n第二段。\n", "没译文必须原样返回"
+assert export.with_translation(body, "   \n ") == "第一段。\n\n第二段。\n", "空白译文等于没译"
+mixed = export.with_translation(body, "第一段中文。\n\n第二段中文。\n")
+# 6 个空行 = 正文最后一行之后连续 7 个换行（末尾那个换行结束正文本身）
+assert "\n" * 7 in mixed, repr(mixed)
+assert mixed.split("\n" * 7)[0].rstrip("\n") == "第一段。\n\n第二段。"
+assert mixed.rstrip("\n").endswith("第二段中文。"), repr(mixed)
+assert "\n" * 8 not in mixed, "不能多空一行"
+print(f"  [ok] 中间 {mixed.count(chr(10) * 7)} 处 6 空行间隔，译文在正文之后")
+# plain_text 会把 3 个以上连续换行压成两个，所以必须先净化再拼译文
+plain = export.plain_text("# 标题\n\n## WORDS\n\nbrisk\n\n## ARTICLE\n\n正文一。\n\n正文二。\n")
+assert "\n" * 3 not in plain, repr(plain)
+combined = export.with_translation(plain, "正文一。\n\n正文二。")
+assert "\n" * 7 in combined and "\n" * 8 not in combined, repr(combined)
+print("  [ok] plain_text 压缩空行之后再拼，6 个空行没被吃掉")
+
+print("9) 译文是导出时取会话缓存，不是写进文章文件")
+root = pathlib.Path(__file__).resolve().parent.parent
+app = (root / "app.py").read_text(encoding="utf-8")
+ui = (root / "src" / "export_ui.py").read_text(encoding="utf-8")
+assert "def _translated_text(" in app, "app.py 该有 _translated_text"
+assert "translate.cache_key(plain" in app, "取译文必须用与翻译时相同的 cache_key"
+assert "startswith(\"翻译失败\")" in app, "失败占位不该写进下载文件"
+assert "translation=_translated_text(" in app, "结果页该把译文交给 article_downloads"
+assert "translation: str = \"\"" in ui, "article_downloads 该收 translation"
+assert ui.count("export.with_translation(") == 2, "txt 与 md 都要带译文"
+print("  [ok] 会话译文 → _translated_text → 两个下载出口")
+
 print("\n全部通过")
