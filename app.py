@@ -793,7 +793,58 @@ def _generate(
     return record, path, note, elapsed, dropped
 
 
-def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> None:
+def _translated_text(record, *, provider: str, model: str) -> str:
+    """会话里已经翻好的段落，按正文顺序拼成整篇中文（V0.7.60）。
+
+    为什么从会话里取、而不是写进 `.md` 文件：译文是用户后来点出来的，生成那一刻
+    还不存在；一篇没翻译过的文章也不该留一块空白。`_translate_whole_bar` 与
+    `_translate_strip` 都按段落把译文存进 `TRANSLATE_STATE`，键是
+    `translate.cache_key(段落文本, provider, model)`——所以要取得到，必须用
+    **完全一样的段落文本**重算一次键，`_plain_groups` 给的正是那串文本。
+
+    一段都没翻就返回空串（导出时不会多出空白）；只翻了一部分则在开头说明翻了几段，
+    免得读者把「没翻的段」当成「漏翻了」。
+    """
+    store = st.session_state.get(TRANSLATE_STATE) or {}
+    if not store:
+        return ""
+    plains = [p for group in _plain_groups(record) for p in group if p.strip()]
+    if not plains:
+        return ""
+    got: list[str] = []
+    for plain in plains:
+        text = store.get(translate.cache_key(plain, provider=provider, model=model))
+        if not text:
+            continue
+        text = text.strip()
+        # 「翻译失败：…」是给界面看的占位，写进下载文件只会让人以为文章坏了
+        if text.startswith("翻译失败"):
+            continue
+        got.append(text)
+    if not got:
+        # 模型没按段返回时，整篇译文落在 WHOLE_NOTE 里（`_translate_whole_bar` 的失败/兜底分支），
+        # 不进 store —— 这里接一手，否则「翻了却下载不到」看起来就是 bug。
+        note = st.session_state.get(WHOLE_NOTE)
+        whole = (note[1] or "").strip() if note else ""
+        if whole and not whole.startswith("翻译失败"):
+            return "（模型没有按段返回，以下是整篇译文）\n\n" + whole
+        return ""
+    body = "\n\n".join(got)
+    if len(got) < len(plains):
+        return f"（译文：全文 {len(plains)} 段，这里只有翻过的 {len(got)} 段）\n\n" + body
+    return body
+
+
+def _show_result(
+    record,
+    path,
+    note,
+    elapsed: float,
+    show_path: bool = True,
+    *,
+    provider: str = "",
+    model: str = "",
+) -> None:
     total = len(record.pack.words)
     hit = total - len(record.missed)
 
@@ -845,8 +896,12 @@ def _show_result(record, path, note, elapsed: float, show_path: bool = True) -> 
         st.caption(f"已保存：{path}")
     # 两个出口：.txt 给手机（微信 / 备忘录 / WPS 都认纯文本），.md 留排版。
     # 控件本体在 src/export_ui.py，三处出口共用一套写法。
+    # 已经翻好的中文跟着一起走（V0.7.60）：正文后面隔 6 个空行，没翻就原样导出。
     export_ui.article_downloads(
-        path.read_text(encoding="utf-8"), path.stem, explain=True
+        path.read_text(encoding="utf-8"),
+        path.stem,
+        translation=_translated_text(record, provider=provider, model=model),
+        explain=True,
     )
 
 
@@ -2114,7 +2169,10 @@ def _study_tab(
                 )
                 st.divider()
                 _show_article(record, provider=provider, model=model)
-                _show_result(record, path, note, elapsed, show_path=not on_hosted)
+                _show_result(
+                    record, path, note, elapsed,
+                    show_path=not on_hosted, provider=provider, model=model,
+                )
 
     # —— 常显的价格与「背完自动生成」开关 ——
     st.divider()
@@ -2887,14 +2945,20 @@ def main() -> None:
                             quota_slot.caption(_quota_text())
                         st.divider()
                         _show_article(record, provider=provider, model=model)
-                        _show_result(record, path, note, elapsed, show_path=not on_hosted)
+                        _show_result(
+                            record, path, note, elapsed,
+                            show_path=not on_hosted, provider=provider, model=model,
+                        )
 
         # 点过一次之后，重跑页面（比如改设置）也要能看到上一次的结果
         elif st.session_state.get("last"):
             record, path, note, elapsed = st.session_state["last"]
             st.divider()
             _show_article(record, provider=provider, model=model)
-            _show_result(record, path, note, elapsed, show_path=not on_hosted)
+            _show_result(
+                record, path, note, elapsed,
+                show_path=not on_hosted, provider=provider, model=model,
+            )
 
         # 还没生成、也还没贴词：先把成品摆出来，别让访客拿二十秒去赌这个项目值不值得试
         if not go and not st.session_state.get("last") and not words_text.strip():

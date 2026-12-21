@@ -56,6 +56,26 @@ def plain_text(markdown: str) -> str:
     return joined.strip() + "\n"
 
 
+def with_translation(plain: str, translation: str, gap: int = 6) -> str:
+    """正文 + 中间 `gap` 个空行 + 译文（V0.7.60）。
+
+    为什么要在**导出时**拼、而不是生成文章时写进文件：译文是用户后来点出来的，
+    一篇没翻译过的文章不该留一块空白；会话里翻好的段落才是「这篇文章现在有的译文」。
+
+    为什么是 6 个空行：这是 owner 定的——手机上一屏大约能显示 15 行中文，
+    6 行足够把「正文结束」和「译文开始」分成两个明显不同的屏段，滑一下就知道换语言了，
+    又不至于空到以为文件中途断了。
+
+    注意 `gap` 个空行需要 `gap + 1` 个换行符（末尾那个换行结束正文最后一行）。
+    没有译文就原样返回正文（只保证结尾一个换行），不会多出 6 行空白。
+    """
+    body = plain.rstrip("\n")
+    piece = (translation or "").strip()
+    if not piece:
+        return body + "\n"
+    return body + "\n" * (gap + 1) + piece + "\n"
+
+
 def words_csv(words: list[str], rows: list[dict[str, str]]) -> str:
     """词表 → CSV 四列（单词 / 音标 / 词性 / 释义）。
 
