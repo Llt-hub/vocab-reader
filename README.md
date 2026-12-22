@@ -96,6 +96,17 @@ the discussion often becomes unclear because the goals are **ambiguous**...
 > 没装 Python 的话，`启动.bat` 会告诉你装哪个版本，并直接打开下载页。
 > 装 Python 时记得勾 **Add python.exe to PATH**——这是唯一一个脚本没法替你做的判断。
 
+**一点都不想装 Python？** 用便携包：里面自带解释器和依赖，双击 `启动.bat` 就开，
+第一次启动不联网、不 `pip` 任何东西。自己打一份（Windows x64，约 40 秒）：
+
+```bash
+python tools\make_portable.py
+```
+
+产物在 `dist/vocab-reader-portable/`，解压后约 320 MB（zip 后约 100 MB）。代价是这个体积，
+好处是**你的词和记录只在自己机器上**。打好的包不带任何密钥，第一次打开会在侧栏告诉你
+把 `.streamlit/secrets.example.toml` 复制成 `secrets.toml` 再填 key。
+
 **不想自己动手？** 把 [`DEPLOY-WITH-AI.md`](DEPLOY-WITH-AI.md) 里那段话复制给你的 AI 助手，让它代劳；装完用一条命令就能核对真假：`python tools/bootstrap.py check`。
 
 **只想要命令行**——不用装 Streamlit，**也不用装任何第三方包**（HTTP 走标准库 `urllib`）：
