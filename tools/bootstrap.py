@@ -27,7 +27,6 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
-import venv
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -87,6 +86,18 @@ def venv_python() -> Path:
     return VENV_DIR / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
 
 
+def bundled_python() -> Path | None:
+    """便携包自带的解释器（V0.7.62）。有它就不再找系统 Python、不建 venv、不装依赖。
+
+    判断只看「文件在不在」：便携包的结构由 `tools/make_portable.py` 生成，
+    `runtime/python/python.exe` 存在就等于「解释器和依赖都已经带好」。
+    坏掉的包不该在这里猜——`missing()` 会把缺的模块名字念出来。
+    """
+    name = "python.exe" if IS_WINDOWS else "bin/python3"
+    candidate = ROOT / "runtime" / "python" / name
+    return candidate if candidate.exists() else None
+
+
 def ok(flag: bool) -> str:
     return "✓" if flag else "✗"
 
@@ -115,6 +126,8 @@ def ensure_venv() -> Path:
     say("  第一次运行，正在建虚拟环境 .venv（几十秒，别关窗口）…")
     # Debian/Ubuntu 把「建虚拟环境要用的 ensurepip」拆成独立包，默认不装。
     # 那种机器上不能用 with_pip=True，先建一个空壳，后面补 pip（不用管理员权限）。
+    import venv  # 只在这条路上需要：embeddable 解释器里本来就没有 venv 模块
+
     with_pip = has_module(Path(sys.executable), "ensurepip")
     try:
         venv.EnvBuilder(with_pip=with_pip, clear=False, upgrade_deps=False).create(str(VENV_DIR))
@@ -375,9 +388,15 @@ def check(gui: bool) -> int:
         for line in python_install_hint(need):
             say(f"      {line}")
 
-    python = venv_python() if venv_python().exists() else Path(sys.executable)
-    venv_ok = venv_python().exists() or in_venv()
-    say(f"[2/4] 虚拟环境      {'.venv 已就绪' if venv_ok else '还没建（首次启动会自动建）'}  {ok(venv_ok)}")
+    bundled = bundled_python()
+    if bundled is not None:
+        python = bundled
+        venv_ok = True
+        say(f"[2/4] 运行环境      便携包自带 runtime\\python  {ok(True)}")
+    else:
+        python = venv_python() if venv_python().exists() else Path(sys.executable)
+        venv_ok = venv_python().exists() or in_venv()
+        say(f"[2/4] 虚拟环境      {'.venv 已就绪' if venv_ok else '还没建（首次启动会自动建）'}  {ok(venv_ok)}")
 
     deps = deps_for(python, gui)
     lacking = missing(python, deps)
@@ -411,17 +430,30 @@ def main(argv: list[str]) -> int:
         return 1
 
     say("vocab-reader 启动器")
-    python = ensure_venv()
 
-    lacking = missing(python, deps_for(python, gui))
-    if lacking:
-        if not install(python, lacking):
-            say("")
-            for line in install_failed_hint(python, lacking):
-                say(line)
+    bundled = bundled_python()
+    if bundled is not None:
+        # 便携包：解释器 + 依赖都在包里。**不联网、不建 venv**——这一条是「双击就能开」
+        # 的全部意义，任何一次 pip 都可能因为断网失败，所以这里连试都不试。
+        say("  Python：用便携包自带的（不需要系统里装过 Python）")
+        python = bundled
+        lacking = missing(python, deps_for(python, gui))
+        if lacking:
+            say("  便携包不完整，缺：" + "、".join(lacking))
+            say("  重新生成便携包：python tools/make_portable.py")
             return 1
-    else:
         say("  依赖齐了，跳过安装")
+    else:
+        python = ensure_venv()
+        lacking = missing(python, deps_for(python, gui))
+        if lacking:
+            if not install(python, lacking):
+                say("")
+                for line in install_failed_hint(python, lacking):
+                    say(line)
+                return 1
+        else:
+            say("  依赖齐了，跳过安装")
 
     if not gui:
         cmd = [str(python), "-m", "src.cli", *rest]
