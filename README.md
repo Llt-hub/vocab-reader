@@ -172,6 +172,37 @@ streamlit run app.py
 
 ---
 
+## 手机 App（Android，在做）
+
+网页在手机浏览器里能用，但每次都要跳浏览器、地址栏占着上方、断网就没了。所以另起了一个
+**真 App**：React Native + Expo（TypeScript），代码在 [`app/`](app/README.md)。
+
+**现在到哪一步了**（2026-12-24）：
+
+- ✅ **能背单词**：四级 3,835 / 六级 5,400 词装进手机 SQLite（5.3 MB），按词查 **0.213 ms**，
+  断网也能背；
+- ✅ **进度在手机上**：每答一个词落一条记录，杀掉进程重开接着上一张卡（「续上次」）；
+- ✅ **按 FSRS 排复习**：打开先背今天到期的词，欠得最久的排最前；时间口径与网页版**逐词对账
+  过**（12 词 / 87 条事件，两端到期日差 0 毫秒）；
+- ⬜ 生成短文（M2）、服务商 key / 历史 / 翻译（M3）、装成独立 APK（还没做，现在靠 Expo Go 跑）。
+
+**怎么在自己手机上看**（要装 Node，手机装 Expo Go，SDK 59）：
+
+```bash
+cd app
+npm install
+npx expo start --port 8081
+```
+
+手机 Expo Go 里选 **Enter URL** 填 `exp://<电脑局域网 IP>:8081`（**别用 Scan QR**，它有个冷启动
+的 bug）。装不上包、手机连不上电脑的三种坑，都写在 [`app/README.md`](app/README.md) 里了。
+
+> 为什么不再走「手机就用浏览器」那条路：owner 2026-12-22 否掉了这个判断，原话是
+> 「手机点开跳转浏览器体验不太好」「无论多难都做」。第一版范围也一并收窄：**只要 Android、
+> 只做背单词 + 生成短文**，不铺功能。
+
+---
+
 ## 费用与耗时
 
 2026-12 实测，20 个词、关思考、含失败补轮的平均值（单价见 `prices.toml`）。**按分来看**：
@@ -377,6 +408,10 @@ provider = "siliconflow"
 
 再往后是**把本地版打包成双击就能开的程序**：不用装 Python、不用申请 key，数据在你自己的机器上。线上那个地址会继续当演示（所有访客共用一份存储，这点写在页面最上面），但想要属于自己的记录，等本地程序。
 
+**手机 App 是 2026-12-23 开的新线**，和上面那条并行：先把「背单词」做成真的 App，现在到了
+App-M1——断网能背、进度在手机上、先背今天到期的词、底部三个 tab。接下来 M2 是用这批词
+**在手机上直接生成短文**，M3 才是填 key（加密存手机里）、看历史、翻译；装成独立 APK 排在最后。
+
 顺序不写死，跟着真实反馈走。你正在背哪批词、期望它干什么，比一句「加油」有用得多。
 
 ---
@@ -406,8 +441,10 @@ src/
   schedule.py       复习调度：按 FSRS 算每个词下次该哪天再见（只读，不写文件）
   llm/              后端适配：openai_compat / demo_static（离线）
 docs/               设计与测试记录（06 里有全部实测数据，07 是版本更新日志）
-tests/              step1–step24，每个脚本自带断言，直接 python 跑
+tests/              step1–step27，每个脚本自带断言，直接 python 跑
 app.py              Streamlit 单页界面（`streamlit run app.py`）
+app/                Android App（React Native + Expo，TypeScript），见 app/README.md
+tools/              启动 / 打包 / 构建脚本，含 build_lexicon_sqlite.py（词库 → app/assets/lexicon.db）
 models.toml         横评用的候选模型清单
 prices.toml         单价表（元 / 百万 token）
 ```
