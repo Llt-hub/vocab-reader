@@ -5,8 +5,8 @@
  * 真机套了两个 `SQLiteProvider`（可写的记录库 + 只读的词库），浏览器里读的是
  * 打包好的 400 词样本、作答只留在内存（见 `src/session.web.ts`）。
  */
-import StudyScreen from "./src/StudyScreen";
+import Shell from "./src/Shell";
 
 export default function App() {
-  return <StudyScreen />;
+  return <Shell />;
 }

@@ -13,7 +13,7 @@
  */
 import { SQLiteProvider, useSQLiteContext } from "expo-sqlite";
 
-import StudyScreen from "./src/StudyScreen";
+import Shell from "./src/Shell";
 import { migrate, StudyDbContext } from "./src/studyDb";
 
 function WithLexicon() {
@@ -25,7 +25,7 @@ function WithLexicon() {
         databaseName="lexicon.db"
         assetSource={{ assetId: require("./assets/lexicon.db") }}
       >
-        <StudyScreen />
+        <Shell />
       </SQLiteProvider>
     </StudyDbContext.Provider>
   );

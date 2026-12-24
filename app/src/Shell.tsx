@@ -1,0 +1,111 @@
+/**
+ * App 的壳：底部三个 tab（背单词 / 生成 / 我的）。
+ *
+ * 为什么不用 expo-router 或 react-navigation：
+ * - 只有三页、没有页面栈、没有返回手势，导航能力全用不上；
+ * - 这两个库都要求把路由目录结构摆成它们的样子（本项目根目录已经叫 `app/`，
+ *   再套一层 `app/app/` 很别扭），换来的是 6 MB 左右的依赖和一次升级风险；
+ * - 一个 `useState` 就够，0 新依赖。
+ *
+ * 三个页面**同时挂载**，只切 `display`：切回「背单词」时 `useSession` 不会重新读库，
+ * 卡片和进度原样还在。等以后某一页真需要"每次进来都刷新"，再单独加。
+ *
+ * 底部高度不写死：Android 上有三键导航、手势导航、甚至导航栏隐藏三种情况，
+ * 底部被遮住多少只有系统知道。所以取 `useSafeAreaInsets().bottom` 当内边距，
+ * 三键导航下 tab 就自动被抬到导航栏上方。
+ */
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { C } from "./theme";
+import GenerateScreen from "./GenerateScreen";
+import MeScreen from "./MeScreen";
+import StudyScreen from "./StudyScreen";
+
+const TABS = [
+  { key: "study", label: "背单词", icon: "📖" },
+  { key: "generate", label: "生成", icon: "✍️" },
+  { key: "me", label: "我的", icon: "👤" },
+] as const;
+
+type TabKey = (typeof TABS)[number]["key"];
+
+/** tab 条本身的高度，不含系统安全区。 */
+const BAR_H = 56;
+
+export default function Shell() {
+  return (
+    <SafeAreaProvider>
+      <ShellBody />
+    </SafeAreaProvider>
+  );
+}
+
+function ShellBody() {
+  const [tab, setTab] = useState<TabKey>("study");
+  const insets = useSafeAreaInsets();
+  // 浏览器里 insets 全是 0，兜一个 8 免得贴边
+  const padBottom = Math.max(insets.bottom, 8);
+
+  return (
+    <View style={s.root}>
+      <View style={s.body}>
+        <Page on={tab === "study"}>
+          <StudyScreen />
+        </Page>
+        <Page on={tab === "generate"}>
+          <GenerateScreen />
+        </Page>
+        <Page on={tab === "me"}>
+          <MeScreen />
+        </Page>
+      </View>
+
+      <View style={[s.bar, { height: BAR_H + padBottom, paddingBottom: padBottom }]}>
+        {TABS.map((t) => {
+          const on = tab === t.key;
+          return (
+            <Pressable
+              key={t.key}
+              style={({ pressed }) => [s.item, pressed && s.itemPressed]}
+              onPress={() => setTab(t.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={t.label}
+            >
+              <Text style={[s.icon, !on && s.iconOff]}>{t.icon}</Text>
+              <Text style={[s.label, on && s.labelOn]}>{t.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function Page({ on, children }: { on: boolean; children: ReactNode }) {
+  return <View style={[s.page, !on && s.hidden]}>{children}</View>;
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.bg },
+  body: { flex: 1 },
+  page: { flex: 1 },
+  hidden: { display: "none" },
+
+  bar: {
+    flexDirection: "row",
+    backgroundColor: C.card,
+    borderTopWidth: 1,
+    borderTopColor: C.line,
+  },
+  item: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 8 },
+  itemPressed: { opacity: 0.65 },
+  icon: { fontSize: 19, lineHeight: 24 },
+  iconOff: { opacity: 0.4 },
+  // 字重常驻 600，选中只换颜色：不然加粗会让文字宽度变一下，点起来看着抖
+  label: { fontSize: 11, fontWeight: "600", marginTop: 2, color: C.muted },
+  labelOn: { color: C.primary },
+});
