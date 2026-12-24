@@ -20,6 +20,9 @@ export type Session = {
   marks: (Result | null)[];
   index: number;
   resumed: boolean;
+  /** 浏览器里没有历史流水，所以永远是新词、没有到期复习。 */
+  kind: "review" | "new";
+  dueCount: number;
   recorded: number;
   answer: (r: Result) => void;
   nextBatch: () => void;
@@ -86,6 +89,8 @@ export function useSession(count = BATCH): Session {
     marks,
     index,
     resumed: false,
+    kind: "new",
+    dueCount: 0,
     recorded,
     answer,
     nextBatch,

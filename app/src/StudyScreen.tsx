@@ -32,7 +32,7 @@ const TONE: Record<Result, { bg: string; text: string; line: string }> = {
 };
 
 export default function StudyScreen() {
-  const { loading, error, words, marks, index, resumed, recorded, answer, nextBatch } =
+  const { loading, error, words, marks, index, resumed, kind, dueCount, recorded, answer, nextBatch } =
     useSession(BATCH);
   const [revealed, setRevealed] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
@@ -76,7 +76,13 @@ export default function StudyScreen() {
         <Text style={s.endLine}>
           {total} 个词 · 忘了 {forgotten} 个 · 认识及以上 {total - forgotten} 个
         </Text>
-        <Text style={s.endNote}>已经记在这台手机里了，杀掉进程重开还在。</Text>
+        <Text style={s.endNote}>
+          {kind === "review" ? "这批是今天到期的复习词" : "这批是新词"}
+          {" · "}已记在这台手机里，杀掉进程重开还在。
+        </Text>
+        {dueCount > 0 ? (
+          <Text style={s.endNote}>今天还有 {dueCount} 个到期</Text>
+        ) : null}
         <Pressable
           style={({ pressed }) => [s.primary, pressed && s.primaryPressed]}
           onPress={() => {
@@ -163,7 +169,8 @@ export default function StudyScreen() {
       </View>
 
       <Text style={s.foot}>
-        已记录 {recorded} 次 · 词库 ECDICT（MIT）· 0 请求 0 花费
+        {dueCount > 0 ? `今天到期 ${dueCount} 个 · ` : ""}
+        已记录 {recorded} 次 · 词库 ECDICT（MIT）
       </Text>
     </View>
   );

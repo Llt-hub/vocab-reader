@@ -1,18 +1,22 @@
 /**
- * 「这一批学到哪了」——真机版：进度落在手机自己的 SQLite 里。
+ * 「这一批学到哪了」——真机版：进度落在手机自己的 SQLite 里，复习顺序由 FSRS 决定。
  *
- * 三件事：
- * 1. 启动时先找有没有没背完的批次（`batch.done = 0`），有就照原样接上：
- *    同一批词、同样的作答结果、跳到第一个没答的词。
- * 2. 没有就从词库抽一批新的，把词和释义快照写进 `batch_word`。
- * 3. 每点一个档位，立刻改 `batch_word.result` 并往 `event` 追加一条。
+ * 四件事：
+ * 1. 启动时先看有没有没背完的批次（`batch.done = 0`），有就照原样接上。
+ * 2. 没有的话**先清债**：把流水重放成卡片，挑今天（含之前欠下）该复习的词，
+ *    欠得最久的排前面，最多凑一批。这才是「背单词」该有的顺序——先复习，再学新词。
+ * 3. 一个到期词都没有，才从四级词库随机抽一批新的。
+ * 4. 每点一个档位，立刻改 `batch_word.result` 并往 `event` 追加一条；`event` 是唯一真相，
+ *    卡片状态每次都是从它重放出来的（和网页版 `schedule.py` 的存储边界一致）。
  *
  * 落盘是「先改界面、再写库」：界面立刻进下一个词，写库在后台跑完。即使这一步
  * 写失败，最坏也是这条记录丢了，不会把界面卡住；错误会从句尾那行提示里露出来。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSQLiteContext } from "expo-sqlite";
+import type { SQLiteDatabase } from "expo-sqlite";
 
+import { dueWords, type ReviewEvent } from "./fsrs";
 import { useStudyDb } from "./studyDb";
 import { RESULTS, type Result, type Word } from "./types";
 
@@ -28,6 +32,7 @@ type WordRow = {
   definition: string;
   result: string | null;
 };
+type EventRow = { word: string; result: string; at: string };
 
 export type Session = {
   loading: boolean;
@@ -37,8 +42,12 @@ export type Session = {
   marks: (Result | null)[];
   /** 当前问到第几个（等于已答数量）。等于 words.length 就是这批背完了。 */
   index: number;
-  /** 这一批是从上次的数据库里接上的（界面会挂个「续上次」）。 */
+  /** 这一批是接着上次的（界面会挂个「续上次」）。 */
   resumed: boolean;
+  /** 这一批是复习到期词还是新词。 */
+  kind: "review" | "new";
+  /** 今天（含欠下）到期多少个词，页脚显示用。 */
+  dueCount: number;
   /** 这台手机上累计记下的作答条数，用来证明真的落盘了。 */
   recorded: number;
   answer: (r: Result) => void;
@@ -53,6 +62,26 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+/** 读出全部流水交给 FSRS 重放。几千条以内是毫秒级，不必缓存。 */
+export async function loadEvents(db: SQLiteDatabase): Promise<ReviewEvent[]> {
+  const rows = await db.getAllAsync<EventRow>(
+    "SELECT word, result, at FROM event ORDER BY at, id"
+  );
+  return rows.map((r) => ({ word: r.word, result: r.result as Result, at: r.at }));
+}
+
+/** 按给定词序取释义。SQLite 的 IN 不保证顺序，这里按传入顺序重排。 */
+async function wordsByNames(db: SQLiteDatabase, names: string[]): Promise<Word[]> {
+  if (names.length === 0) return [];
+  const holes = names.map(() => "?").join(",");
+  const rows = await db.getAllAsync<Word>(
+    `SELECT word, pos, phonetic, definition FROM words WHERE word IN (${holes})`,
+    names
+  );
+  const byWord = new Map(rows.map((r) => [r.word, r]));
+  return names.map((n) => byWord.get(n)).filter((w): w is Word => Boolean(w));
+}
+
 export function useSession(count = BATCH): Session {
   const lexicon = useSQLiteContext();
   const study = useStudyDb();
@@ -61,6 +90,8 @@ export function useSession(count = BATCH): Session {
   const [marks, setMarks] = useState<(Result | null)[]>([]);
   const [index, setIndex] = useState(0);
   const [resumed, setResumed] = useState(false);
+  const [kind, setKind] = useState<"review" | "new">("new");
+  const [dueCount, setDueCount] = useState(0);
   const [recorded, setRecorded] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,44 +106,67 @@ export function useSession(count = BATCH): Session {
     setIndex(n);
   };
 
-  const createBatch = useCallback(async () => {
-    const picked = await lexicon.getAllAsync<Word>(
-      `SELECT word, pos, phonetic, definition
-         FROM words
-        WHERE cet4 = 1
-        ORDER BY RANDOM()
-        LIMIT ?`,
-      [count]
-    );
-
-    let newId = 0;
-    await study.withTransactionAsync(async () => {
-      const res = await study.runAsync(
-        "INSERT INTO batch (created_at, size, done) VALUES (?, ?, 0)",
-        [nowIso(), picked.length]
-      );
-      newId = res.lastInsertRowId;
-      for (let i = 0; i < picked.length; i += 1) {
-        const w = picked[i];
-        await study.runAsync(
-          `INSERT INTO batch_word (batch_id, idx, word, pos, phonetic, definition)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [newId, i, w.word, w.pos ?? "", w.phonetic ?? "", w.definition ?? ""]
+  const createBatch = useCallback(
+    async (picked: Word[], source: "review" | "new") => {
+      let newId = 0;
+      await study.withTransactionAsync(async () => {
+        const res = await study.runAsync(
+          "INSERT INTO batch (created_at, size, done) VALUES (?, ?, 0)",
+          [nowIso(), picked.length]
         );
-      }
-    });
+        newId = res.lastInsertRowId;
+        for (let i = 0; i < picked.length; i += 1) {
+          const w = picked[i];
+          await study.runAsync(
+            `INSERT INTO batch_word (batch_id, idx, word, pos, phonetic, definition)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [newId, i, w.word, w.pos ?? "", w.phonetic ?? "", w.definition ?? ""]
+          );
+        }
+      });
 
-    batchId.current = newId;
-    setWords(picked);
-    setMarks(picked.map(() => null));
-    putIndex(0);
-    setResumed(false);
-  }, [lexicon, study, count]);
+      batchId.current = newId;
+      setWords(picked);
+      setMarks(picked.map(() => null));
+      putIndex(0);
+      setResumed(false);
+      setKind(source);
+    },
+    [study]
+  );
+
+  /** 重放流水，刷新「今天到期几个」。答完一个词就会变（答「忘了」的 10 分钟后又到期）。 */
+  const refreshDue = useCallback(async () => {
+    const events = await loadEvents(study);
+    const due = dueWords(events, new Date());
+    setDueCount(due.length);
+    return due;
+  }, [study]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+
+    /** 有到期词就先背到期词（欠得最久的在前），够不上就从新词补。 */
+    const planBatch = async (dueNames: string[]): Promise<Word[]> => {
+      if (dueNames.length > 0) {
+        const picked = await wordsByNames(lexicon, dueNames.slice(0, count));
+        if (picked.length > 0) return picked;
+      }
+      return lexicon.getAllAsync<Word>(
+        `SELECT word, pos, phonetic, definition
+           FROM words
+          WHERE cet4 = 1
+          ORDER BY RANDOM()
+          LIMIT ?`,
+        [count]
+      );
+    };
+
     try {
+      const due = await refreshDue();
+      const dueNames = due.map((d) => d.word);
+
       const open = await study.getFirstAsync<BatchRow>(
         "SELECT id FROM batch WHERE done = 0 ORDER BY id DESC LIMIT 1"
       );
@@ -141,11 +195,14 @@ export function useSession(count = BATCH): Session {
           const firstOpen = restored.findIndex((x) => x === null);
           putIndex(firstOpen === -1 ? rows.length : firstOpen);
           setResumed(restored.some((x) => x !== null));
+          // 续批的来源没在库里记，按「还有到期词就算复习」推，只影响界面上的一句措辞。
+          setKind(dueNames.length > 0 ? "review" : "new");
         } else {
-          await createBatch();
+          await study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [open.id]);
+          await createBatch(await planBatch(dueNames), dueNames.length > 0 ? "review" : "new");
         }
       } else {
-        await createBatch();
+        await createBatch(await planBatch(dueNames), dueNames.length > 0 ? "review" : "new");
       }
 
       const cnt = await study.getFirstAsync<{ n: number }>(
@@ -157,7 +214,7 @@ export function useSession(count = BATCH): Session {
     } finally {
       setLoading(false);
     }
-  }, [study, createBatch]);
+  }, [study, lexicon, count, refreshDue, createBatch]);
 
   useEffect(() => {
     // StrictMode 下 effect 会跑两遍，这个开关保证只建一批、不会插两批词。
@@ -196,27 +253,38 @@ export function useSession(count = BATCH): Session {
           )
         )
         .then(() => (isLast ? study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [id]) : null))
+        .then(() => refreshDue().then(() => null))
         .catch((e: unknown) => setError(String(e)));
     },
-    [words, study]
+    [words, study, refreshDue]
   );
 
   const nextBatch = useCallback(() => {
-    const id = batchId.current;
-    const run = async () => {
+    void (async () => {
       setError(null);
       try {
-        // 先把上一批封口，再建新的；否则中途退出会把它当成「没背完」又接回来。
-        if (id !== null) {
-          await study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [id]);
+        // 先把上一批封口，再重走一遍「有没有未完成批次 / 今天到期几个」的判断。
+        if (batchId.current !== null) {
+          await study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [batchId.current]);
         }
-        await createBatch();
+        await load();
       } catch (e: unknown) {
         setError(String(e));
       }
-    };
-    void run();
-  }, [study, createBatch]);
+    })();
+  }, [study, load]);
 
-  return { loading, error, words, marks, index, resumed, recorded, answer, nextBatch };
+  return {
+    loading,
+    error,
+    words,
+    marks,
+    index,
+    resumed,
+    kind,
+    dueCount,
+    recorded,
+    answer,
+    nextBatch,
+  };
 }
