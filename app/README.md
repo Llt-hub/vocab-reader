@@ -3,8 +3,9 @@
 网页版是 `app.py` 那套 Streamlit；这里是**手机上的原生壳**——目标不是「手机能打开网页」，
 而是装成一个 App：没有地址栏，断网也能背（词库在本地），杀掉进程重开还接着上一张卡。
 
-> 现状：**App-M1 完成**（2026-12-24）。能背单词、会按 FSRS 排复习、进度存在手机本地。
-> 生成短文（M2）、设置与 key（M3）还没做，底部「生成」「我的」两页是写清计划的占位页。
+> 现状：**App-M1 完成**（2026-12-24）、**App-M3 半步完成**（2026-12-25）。
+> 能背单词、按 FSRS 排复习、进度存在手机本地；「我的」页能填服务商 key、加密存本机、当场验通。
+> 生成短文（M2）、历史 / 翻译 / 导出（M3 剩下的）还没做，底部「生成」仍是占位页。
 > 只做 Android，iOS 与 EAS 云构建都没开始。
 
 ---
@@ -79,8 +80,9 @@ index.ts             Metro 入口
 src/Shell.tsx        底部三个 tab；不引导航库，一个 useState
 src/StudyScreen.tsx  背单词屏：卡片、四个档位、进度、结束页
 src/GenerateScreen.tsx  M2 占位
-src/MeScreen.tsx        M3 占位
-src/Placeholder.tsx     上面两页共用的占位版式
+src/MeScreen.tsx        填服务商 key、保存并测试、清除
+src/keys.ts             服务商预设、SecureStore 存取、掩码、pingProvider
+src/Placeholder.tsx     占位版式（现在只剩「生成」用）
 src/session.native.ts   真机：到期优先取词、批次续传、落 study.db
 src/session.web.ts      浏览器：内存版，接口一致
 src/fsrs.ts             FSRS（照 py-fsrs 逐行移植，见下）
@@ -104,6 +106,38 @@ scripts/                对账工具与 fixture
 - `study.db`：**可写**，只在这台手机上。三张表：`batch`（`done = 0` 表示没背完）、
   `batch_word`（每词 + 抽词时的释义快照 + 作答）、`event`（每次作答一条，**唯一真相**）。
   FSRS 的卡片状态不存，每次启动从 `event` 重放——和网页版 `schedule.py` 的存储边界一致。
+
+---
+
+## 填服务商 key（「我的」页）
+
+key 存在 `expo-secure-store`（安卓侧是 Keystore 保护的密文），**不进 SQLite、不打日志**；
+界面永远只显示后四位。浏览器里没有这套 API，降级为内存变量，刷新即失。
+「保存并测试」会当场发一次 `max_tokens: 8` 的请求，成本约等于零，但能当场分出
+key 错 / 地址错 / 余额不足 / 网络不通。
+
+### 三个阿里云档位，别配串
+
+阿里云现在有两个前端入口、一套底层模型服务，**key 前缀与 Base URL 必须成对**，混用必 401：
+
+| 你在哪建的 key | 前缀 | Base URL |
+|---|---|---|
+| 千问AI平台（qianwenai.com）→ API Keys → 按量付费 | `sk-` **或 `sk-ws-`** | `https://maas.qianwenaiapi.com/compatible-mode/v1` |
+| 千问AI平台 → Token Plan | `sk-sp-` | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` |
+| 百炼 Model Studio（bailian.console.aliyun.com） | `sk-` | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+
+千问AI平台**不提供** Coding Plan——那是百炼侧的产品，别照网上的对照表硬套。
+另外控制台的「按量付费」区块上方会直接印出你这台账号的地域地址（带 `cn-beijing` 前缀），
+**以那行为准**，比任何文档都可靠。
+
+### 钱的事
+
+学生有两条权益，都在同一个阿里云账号下：新人免费额度（每个模型 100 万 token / 90 天 /
+仅华北2北京）和「云工开物」300 元券（1 年）。计费顺序是**免费额度 → 资源包 → 代金券 → 自付**，
+所以前 90 天账单基本是 ¥0.00，看账单页看不到钱不等于 key 没生效。
+
+⚠️ 反过来，**领了券就别开「免费额度用完即停」**：那开关一旦打开，额度耗尽时服务直接
+返回 403，券根本没机会接手。这个 App 用的 token 极少（一篇短文几千），不用为额度操心。
 
 ---
 
@@ -139,17 +173,19 @@ node D:\Temp\check_fsrs.cjs events_big.json
 ## 现在能做什么、还不能做什么
 
 **能**：断网背四级词、四个档位自评、杀掉进程重开接着背、先背今天到期的词（欠得最久的在前）、
-在三个 tab 之间切换而不丢当前进度。
+在三个 tab 之间切换而不丢当前进度、填服务商 key 并当场验证能不能调通。
 
-**还不能**：生成短文（M2）、填服务商 key / 看历史 / 翻译（M3）、iOS、装成独立 APK。
+**还不能**：生成短文（M2）、看历史 / 翻译 / 导出（M3 剩下的）、iOS、装成独立 APK。
 
 ---
 
-## 已知坑（都在 `docs/06` §2.79–§2.81 里有完整记录）
+## 已知坑（`docs/06` §2.79–§2.82 有完整记录）
 
 - Expo Go 的 **Scan QR 有 bug** → 用 Enter URL。
 - **校园网设备隔离** → 手机开热点、电脑连热点。
 - **Expo Go 版本必须等于项目 SDK**（当前 59）；不匹配时升级项目，不要降级手机 App。
 - **底部固定栏不要写死内边距**：安卓三键导航 ≈ 48dp、手势导航 ≈ 24dp、隐藏 = 0，
   一律读 `useSafeAreaInsets().bottom`。
+- **新增原生模块后 Metro 必须 `--clear` 重启**，真机还要摇一摇 Reload，否则跑的还是旧 bundle。
+- **判断 key 属于哪个套餐**要看它在哪个控制台、哪个区块建的，别看前缀猜，也别信二手对照表。
 - `tsc` 只检查 App 代码，`scripts/` 已从 `tsconfig` 排除（那边的 node 类型靠 esbuild，不进类型检查）。
