@@ -23,6 +23,10 @@ export type Session = {
   /** 浏览器里没有历史流水，所以永远是新词、没有到期复习。 */
   kind: "review" | "new";
   dueCount: number;
+  /** 浏览器里没有流水，永远没有到期词。 */
+  dueWords: Word[];
+  /** 从预览词表里按词名过滤（对应 native 的查库）。 */
+  lookup: (names: string[]) => Promise<Word[]>;
   recorded: number;
   answer: (r: Result) => void;
   nextBatch: () => void;
@@ -82,6 +86,11 @@ export function useSession(count = BATCH): Session {
     draw();
   }, [draw]);
 
+  const lookup = useCallback(async (names: string[]) => {
+    const wanted = new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean));
+    return ALL.filter((w) => wanted.has(w.word.toLowerCase()));
+  }, []);
+
   return {
     loading,
     error,
@@ -91,6 +100,8 @@ export function useSession(count = BATCH): Session {
     resumed: false,
     kind: "new",
     dueCount: 0,
+    dueWords: [],
+    lookup,
     recorded,
     answer,
     nextBatch,

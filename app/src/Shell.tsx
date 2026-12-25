@@ -23,6 +23,10 @@ import { C } from "./theme";
 import GenerateScreen from "./GenerateScreen";
 import MeScreen from "./MeScreen";
 import StudyScreen from "./StudyScreen";
+import { useSession } from "./session";
+
+/** 一批多少词。会话提到这一层，因为「生成」页也要用同一批词。 */
+const BATCH = 12;
 
 const TABS = [
   { key: "study", label: "背单词", icon: "📖" },
@@ -49,14 +53,18 @@ function ShellBody() {
   // 浏览器里 insets 全是 0，兜一个 8 免得贴边
   const padBottom = Math.max(insets.bottom, 8);
 
+  // 会话提到这里：背单词页和生成页必须看同一批词，否则「用这批词写」是假的。
+  // 三页同时挂载、只切 display，所以提到这一层不会导致重复建批。
+  const session = useSession(BATCH);
+
   return (
     <View style={s.root}>
       <View style={s.body}>
         <Page on={tab === "study"}>
-          <StudyScreen />
+          <StudyScreen session={session} />
         </Page>
         <Page on={tab === "generate"}>
-          <GenerateScreen />
+          <GenerateScreen session={session} />
         </Page>
         <Page on={tab === "me"}>
           <MeScreen />

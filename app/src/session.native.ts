@@ -48,6 +48,10 @@ export type Session = {
   kind: "review" | "new";
   /** 今天（含欠下）到期多少个词，页脚显示用。 */
   dueCount: number;
+  /** 到期的词（欠得最久在前）。「生成」页要用它当选词来源之一。 */
+  dueWords: Word[];
+  /** 按词名取释义，SQLite 的 IN 不保序，这里按传入顺序补回来。 */
+  lookup: (names: string[]) => Promise<Word[]>;
   /** 这台手机上累计记下的作答条数，用来证明真的落盘了。 */
   recorded: number;
   answer: (r: Result) => void;
@@ -92,6 +96,7 @@ export function useSession(count = BATCH): Session {
   const [resumed, setResumed] = useState(false);
   const [kind, setKind] = useState<"review" | "new">("new");
   const [dueCount, setDueCount] = useState(0);
+  const [dueWordsState, setDueWordsState] = useState<Word[]>([]);
   const [recorded, setRecorded] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -140,8 +145,15 @@ export function useSession(count = BATCH): Session {
     const events = await loadEvents(study);
     const due = dueWords(events, new Date());
     setDueCount(due.length);
+    // 顺手把到期的词连释义取回来：「生成」页要拿它们当来源，只存词名还得再查一次
+    setDueWordsState(await wordsByNames(lexicon, due.map((d) => d.word).slice(0, count)));
     return due;
-  }, [study]);
+  }, [study, lexicon, count]);
+
+  const lookup = useCallback(
+    async (names: string[]) => wordsByNames(lexicon, names),
+    [lexicon]
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -283,6 +295,8 @@ export function useSession(count = BATCH): Session {
     resumed,
     kind,
     dueCount,
+    dueWords: dueWordsState,
+    lookup,
     recorded,
     answer,
     nextBatch,

@@ -19,9 +19,7 @@ import { StatusBar } from "expo-status-bar";
 
 import { C } from "./theme";
 import { RESULT_LABELS, RESULTS, type Result } from "./types";
-import { useSession } from "./session";
-
-const BATCH = 12;
+import type { Session } from "./session";
 
 /** 四个档位的配色：浅底深字，看着像选项而不像警告。 */
 const TONE: Record<Result, { bg: string; text: string; line: string }> = {
@@ -31,9 +29,9 @@ const TONE: Record<Result, { bg: string; text: string; line: string }> = {
   easy: { bg: "#EDFAF3", text: "#12805A", line: "#CDEEDF" },
 };
 
-export default function StudyScreen() {
+export default function StudyScreen({ session }: { session: Session }) {
   const { loading, error, words, marks, index, resumed, kind, dueCount, recorded, answer, nextBatch } =
-    useSession(BATCH);
+    session;
   const [revealed, setRevealed] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
 

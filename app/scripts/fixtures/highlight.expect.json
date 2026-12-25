@@ -1,0 +1,69 @@
+{
+  "hits": [
+    {
+      "start": 35,
+      "token": "studied",
+      "word": "study"
+    },
+    {
+      "start": 66,
+      "token": "isolated",
+      "word": "isolate"
+    },
+    {
+      "start": 153,
+      "token": "making",
+      "word": "make"
+    },
+    {
+      "start": 188,
+      "token": "calculated",
+      "word": "calculate"
+    },
+    {
+      "start": 212,
+      "token": "had",
+      "word": "have"
+    },
+    {
+      "start": 238,
+      "token": "methods",
+      "word": "method"
+    },
+    {
+      "start": 281,
+      "token": "example",
+      "word": "example"
+    },
+    {
+      "start": 301,
+      "token": "run",
+      "word": "run"
+    },
+    {
+      "start": 324,
+      "token": "carefully",
+      "word": "careful"
+    },
+    {
+      "start": 373,
+      "token": "well",
+      "word": "well-known"
+    },
+    {
+      "start": 378,
+      "token": "known",
+      "word": "well-known"
+    },
+    {
+      "start": 406,
+      "token": "had",
+      "word": "have"
+    },
+    {
+      "start": 439,
+      "token": "coherent",
+      "word": "coherent"
+    }
+  ]
+}
