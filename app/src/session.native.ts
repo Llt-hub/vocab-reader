@@ -23,6 +23,15 @@ import { RESULTS, type Result, type Word } from "./types";
 /** 一批多少词。与网页版 `study.py` 的默认批次保持一致。 */
 const BATCH = 12;
 
+/**
+ * 「背错的」最多取几个词。
+ *
+ * 这个来源必须查 `event` 流水，不能看当前这一批的 `marks`：批次一换 marks 就重置了，
+ * 而"我背错过哪些词"是跨批次的账。真机上第一次就是这么错的——owner 连标两轮
+ * 「忘了 / 吃力」，生成页的「背错的」一直是空的。
+ */
+const WRONG_LIMIT = 12;
+
 type BatchRow = { id: number };
 type WordRow = {
   idx: number;
@@ -50,6 +59,8 @@ export type Session = {
   dueCount: number;
   /** 到期的词（欠得最久在前）。「生成」页要用它当选词来源之一。 */
   dueWords: Word[];
+  /** 历史上标过「忘了 / 吃力」的词（最近标过的在前）。同样给「生成」页用。 */
+  wrongWords: Word[];
   /** 按词名取释义，SQLite 的 IN 不保序，这里按传入顺序补回来。 */
   lookup: (names: string[]) => Promise<Word[]>;
   /** 这台手机上累计记下的作答条数，用来证明真的落盘了。 */
@@ -97,6 +108,7 @@ export function useSession(count = BATCH): Session {
   const [kind, setKind] = useState<"review" | "new">("new");
   const [dueCount, setDueCount] = useState(0);
   const [dueWordsState, setDueWordsState] = useState<Word[]>([]);
+  const [wrongWordsState, setWrongWordsState] = useState<Word[]>([]);
   const [recorded, setRecorded] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -140,13 +152,29 @@ export function useSession(count = BATCH): Session {
     [study]
   );
 
-  /** 重放流水，刷新「今天到期几个」。答完一个词就会变（答「忘了」的 10 分钟后又到期）。 */
-  const refreshDue = useCallback(async () => {
+  /**
+   * 重放流水，刷新三个派生值：今天到期几个、到期词的释义、背错过哪些词。
+   * 答完一个词就会全变（答「忘了」的 10 分钟后又到期，也立刻进「背错的」）。
+   */
+  const refreshDerived = useCallback(async () => {
     const events = await loadEvents(study);
     const due = dueWords(events, new Date());
     setDueCount(due.length);
     // 顺手把到期的词连释义取回来：「生成」页要拿它们当来源，只存词名还得再查一次
     setDueWordsState(await wordsByNames(lexicon, due.map((d) => d.word).slice(0, count)));
+
+    // 「背错的」走流水，不走当前批次：同一个词标过多次只算一个，取最近标的那次排前面
+    const wrongRows = await study.getAllAsync<{ word: string }>(
+      `SELECT word, MAX(at) AS last_at
+         FROM event
+        WHERE result IN ('unknown', 'hard')
+        GROUP BY word
+        ORDER BY last_at DESC
+        LIMIT ?`,
+      [WRONG_LIMIT]
+    );
+    setWrongWordsState(await wordsByNames(lexicon, wrongRows.map((r) => r.word)));
+
     return due;
   }, [study, lexicon, count]);
 
@@ -176,7 +204,7 @@ export function useSession(count = BATCH): Session {
     };
 
     try {
-      const due = await refreshDue();
+      const due = await refreshDerived();
       const dueNames = due.map((d) => d.word);
 
       const open = await study.getFirstAsync<BatchRow>(
@@ -226,7 +254,7 @@ export function useSession(count = BATCH): Session {
     } finally {
       setLoading(false);
     }
-  }, [study, lexicon, count, refreshDue, createBatch]);
+  }, [study, lexicon, count, refreshDerived, createBatch]);
 
   useEffect(() => {
     // StrictMode 下 effect 会跑两遍，这个开关保证只建一批、不会插两批词。
@@ -265,10 +293,10 @@ export function useSession(count = BATCH): Session {
           )
         )
         .then(() => (isLast ? study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [id]) : null))
-        .then(() => refreshDue().then(() => null))
+        .then(() => refreshDerived().then(() => null))
         .catch((e: unknown) => setError(String(e)));
     },
-    [words, study, refreshDue]
+    [words, study, refreshDerived]
   );
 
   const nextBatch = useCallback(() => {
@@ -296,6 +324,7 @@ export function useSession(count = BATCH): Session {
     kind,
     dueCount,
     dueWords: dueWordsState,
+    wrongWords: wrongWordsState,
     lookup,
     recorded,
     answer,

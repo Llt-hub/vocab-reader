@@ -5,7 +5,7 @@
  * 只是用来在电脑上看布局，不做记录。接口与 `session.native.ts` 完全一致，
  * 界面代码一行都不用分叉。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Result, Word } from "./types";
 import preview from "../assets/lexicon-preview.json";
@@ -25,6 +25,8 @@ export type Session = {
   dueCount: number;
   /** 浏览器里没有流水，永远没有到期词。 */
   dueWords: Word[];
+  /** 没有流水可查，只能看当前这一批里标过的（浏览器只用来预览布局，够用）。 */
+  wrongWords: Word[];
   /** 从预览词表里按词名过滤（对应 native 的查库）。 */
   lookup: (names: string[]) => Promise<Word[]>;
   recorded: number;
@@ -91,6 +93,15 @@ export function useSession(count = BATCH): Session {
     return ALL.filter((w) => wanted.has(w.word.toLowerCase()));
   }, []);
 
+  const wrongWords = useMemo(
+    () =>
+      words.filter((_, i) => {
+        const m = marks[i];
+        return m === "unknown" || m === "hard";
+      }),
+    [words, marks]
+  );
+
   return {
     loading,
     error,
@@ -101,6 +112,7 @@ export function useSession(count = BATCH): Session {
     kind: "new",
     dueCount: 0,
     dueWords: [],
+    wrongWords,
     lookup,
     recorded,
     answer,

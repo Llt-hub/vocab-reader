@@ -40,7 +40,7 @@ const SOURCES: { id: SourceId; label: string }[] = [
 const SOURCE_HINT: Record<SourceId, string> = {
   batch: "正在背的这一批，最常用",
   due: "到期该复习的词，欠得最久的在前",
-  wrong: "这一批里点了「忘了」或「吃力」的",
+  wrong: "历史上标过「忘了」或「吃力」的词，最近标的在前",
   pick: "输入几个词，逗号和空格都行，最多 12 个",
 };
 
@@ -71,6 +71,22 @@ export default function GenerateScreen({ session }: { session: Session }) {
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  /**
+   * 本次要用的词（预览）。
+   *
+   * 三个来源都是「点一下就定了」，用户看不到到底拿到哪 12 个词——这就是真机上
+   * 「背错的进去了但看不到、也选不了」的由来。所以来源一变就把候选词摊出来，
+   * 每个词可以点掉；点掉的记在 `off` 里，生成时过滤掉。
+   */
+  const [preview, setPreview] = useState<Word[]>([]);
+  const [off, setOff] = useState<string[]>([]);
+  const offRef = useRef<string[]>([]);
+  /** off 要同步镜一份：run() 里是异步链路，不能读闭包里的旧值。 */
+  const putOff = (next: string[]) => {
+    offRef.current = next;
+    setOff(next);
+  };
+
   const stopTimer = useCallback(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -87,37 +103,63 @@ export default function GenerateScreen({ session }: { session: Session }) {
     return m;
   }, [usedWords]);
 
+  /**
+   * 取词。注意依赖只写具体的几个字段（不写 `session`）——`useSession` 每次渲染
+   * 都返回新对象，写 `session` 会让下面的预览 effect 每帧重跑。
+   */
+  const { words: batchWords, dueWords, wrongWords, lookup } = session;
+
   const collect = useCallback(async (): Promise<Word[]> => {
-    if (source === "batch") return session.words;
-    if (source === "due") return session.dueWords;
-    if (source === "wrong") {
-      return session.words.filter((_, i) => {
-        const m = session.marks[i];
-        return m === "unknown" || m === "hard";
-      });
-    }
+    if (source === "batch") return batchWords;
+    if (source === "due") return dueWords;
+    if (source === "wrong") return wrongWords;
     const names = manual
       .split(/[,，、\s]+/)
       .map((x) => x.trim().toLowerCase())
       .filter((x) => /^[a-z][a-z'-]*$/.test(x));
-    return session.lookup([...new Set(names)].slice(0, 12));
-  }, [source, session, manual]);
+    return lookup([...new Set(names)].slice(0, 12));
+  }, [source, batchWords, dueWords, wrongWords, manual, lookup]);
+
+  // 来源或候选词一变就重算预览；「自己挑」是边打字边查库，等 450ms 停手再查
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(
+      () => {
+        void collect().then((ws) => {
+          if (alive) setPreview(ws);
+        });
+      },
+      source === "pick" ? 450 : 0
+    );
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [collect, source]);
+
+  // 换了来源才清空「点掉的词」。答完一个词也会让候选词重算，那时不该把用户的勾选清掉
+  useEffect(() => {
+    offRef.current = [];
+    setOff([]);
+  }, [source]);
 
   const run = useCallback(async () => {
     if (status === "running") return;
 
     setSel(null);
     setMissedLine("");
-    const picked = await collect();
+    const picked = (await collect()).filter((w) => !offRef.current.includes(w.word));
     if (picked.length === 0) {
       const why =
-        source === "pick"
-          ? "没认出这几个词：检查拼写，或者先去背单词页把它们背过"
-          : source === "wrong"
-            ? "这一批里还没有点「忘了」或「吃力」的词"
-            : source === "due"
-              ? "今天没有到期的词"
-              : "还没拿到这一批词，等一下再点";
+        preview.length > 0
+          ? "这次取的词全被点掉了，至少留一个再写"
+          : source === "pick"
+            ? "没认出这几个词：检查拼写，或者先去背单词页把它们背过"
+            : source === "wrong"
+              ? "这台手机上还没标过「忘了」或「吃力」的词"
+              : source === "due"
+                ? "今天没有到期的词"
+                : "还没拿到这一批词，等一下再点";
       setStatus("fail");
       setFailText(why);
       setCanRetry(false);
@@ -178,7 +220,7 @@ export default function GenerateScreen({ session }: { session: Session }) {
       setFailText(res.text);
       setCanRetry(res.retryable);
     }
-  }, [status, collect, source, genre, level, stopTimer]);
+  }, [status, collect, source, genre, level, stopTimer, preview.length]);
 
   const cancel = () => {
     abortRef.current?.abort();
@@ -266,6 +308,34 @@ export default function GenerateScreen({ session }: { session: Session }) {
             );
           })}
         </View>
+
+        {preview.length > 0 ? (
+          <View style={s.preview}>
+            <Text style={s.previewHead}>
+              {off.length > 0
+                ? `这次会用 ${preview.length - off.length} 个词 · 划掉的就不用了，点一下能恢复`
+                : `这次会用 ${preview.length} 个词 · 点一下可以去掉`}
+            </Text>
+            <View style={s.chips}>
+              {preview.map((w) => {
+                const gone = off.includes(w.word);
+                return (
+                  <Pressable
+                    key={w.word}
+                    style={[s.wordChip, gone && s.wordChipOff]}
+                    onPress={() =>
+                      putOff(gone ? off.filter((x) => x !== w.word) : [...off, w.word])
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: !gone }}
+                  >
+                    <Text style={[s.wordText, gone && s.wordTextOff]}>{w.word}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
 
         <Pressable
           style={({ pressed }) => [s.go, busy && s.goBusy, pressed && s.goPressed]}
@@ -386,6 +456,27 @@ const s = StyleSheet.create({
     color: C.ink,
     backgroundColor: C.card,
   },
+
+  preview: {
+    marginTop: 14,
+    backgroundColor: C.card,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.line,
+    padding: 12,
+  },
+  previewHead: { fontSize: 12, color: C.muted, marginBottom: 8 },
+  wordChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.bg,
+  },
+  wordChipOff: { opacity: 0.55 },
+  wordText: { fontSize: 13, color: C.ink },
+  wordTextOff: { color: C.muted, textDecorationLine: "line-through" },
 
   go: {
     marginTop: 20,
