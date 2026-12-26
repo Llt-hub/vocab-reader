@@ -35,9 +35,16 @@ export type Article = {
   missed: string[];
   /** 是不是写到一半断流了。 */
   partial: boolean;
+  /**
+   * 中文译文，与正文段落一一对应（v3）。空数组 = 这篇还没翻过。
+   * 存下来是为了「翻一次永久有效」：历史里再打开不用再花一次钱。
+   */
+  translation: string[];
+  /** 翻的时间；空串表示没翻过。 */
+  translatedAt: string;
 };
 
-export type NewArticle = Omit<Article, "id" | "createdAt">;
+export type NewArticle = Omit<Article, "id" | "createdAt" | "translation" | "translatedAt">;
 
 type Row = {
   id: number;
@@ -52,9 +59,11 @@ type Row = {
   used: number;
   missed: string;
   partial: number;
+  translation: string;
+  translated_at: string;
 };
 
-const COLS = `id, created_at, source, genre, level, model, words, body, word_count, used, missed, partial`;
+const COLS = `id, created_at, source, genre, level, model, words, body, word_count, used, missed, partial, translation, translated_at`;
 
 /** JSON 列坏了不该让整页崩：解析失败就当空数组。 */
 function parseList(raw: string): string[] {
@@ -80,10 +89,16 @@ function toArticle(r: Row): Article {
     used: r.used,
     missed: parseList(r.missed),
     partial: r.partial === 1,
+    translation: parseList(r.translation),
+    translatedAt: r.translated_at ?? "",
   };
 }
 
-/** 存一篇。不去重、不覆盖：连点两次「写一篇」就是两条记录。 */
+/**
+ * 存一篇。不去重、不覆盖：连点两次「写一篇」就是两条记录。
+ *
+ * 译文两列不在这里写：新篇一律 `'[]'`（建表默认值），等用户真点了「译成中文」再补。
+ */
 export async function saveArticle(db: SQLiteDatabase, a: NewArticle): Promise<number> {
   const res = await db.runAsync(
     `INSERT INTO article
@@ -146,6 +161,24 @@ export async function searchArticles(
 export async function getArticle(db: SQLiteDatabase, id: number): Promise<Article | null> {
   const row = await db.getFirstAsync<Row>(`SELECT ${COLS} FROM article WHERE id = ?`, [id]);
   return row ? toArticle(row) : null;
+}
+
+/**
+ * 把译文挂到某一篇上。
+ *
+ * 只有翻译**整篇成功**才会调到这里——失败绝不留半份译文：一次 429 若被写进库，
+ * 这篇就会被永久钉成「翻不出来」，用户下次打开看到的是半截中文而不是重试机会。
+ */
+export async function saveTranslation(
+  db: SQLiteDatabase,
+  id: number,
+  parts: string[]
+): Promise<void> {
+  await db.runAsync(`UPDATE article SET translation = ?, translated_at = ? WHERE id = ?`, [
+    JSON.stringify(parts),
+    new Date().toISOString(),
+    id,
+  ]);
 }
 
 /**

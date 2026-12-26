@@ -34,6 +34,14 @@ export async function getArticle(_db: SQLiteDatabase, _id: number): Promise<Arti
   return null;
 }
 
+export async function saveTranslation(
+  _db: SQLiteDatabase,
+  _id: number,
+  _parts: string[]
+): Promise<void> {
+  throw new Error("浏览器里没有 study.db，不能存译文");
+}
+
 export function useArticles(_active: boolean, _limit = 100) {
   return {
     items: [] as Article[],

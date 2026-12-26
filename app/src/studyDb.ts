@@ -4,11 +4,11 @@
  * 和 `lexicon.db` 分开是有意的：词库是「随 App 打包的只读数据」，将来换词书、
  * 重新生成时会整体替换；而背词记录必须能挺过词库更新，所以另开一个库。
  *
- * 表结构（v2，2026-12-26 加 article）：
+ * 表结构（v3，2026-12-26 给 article 加译文两列）：
  * - `batch`       一次「这一批」的元信息，`done = 0` 表示还没背完
  * - `batch_word`  批次里的第 idx 个词、抽词时快照下来的释义、以及作答结果
  * - `event`       每回答一次写一条，是将来接 FSRS 调度和统计的唯一事实来源
- * - `article`     生成过的短文（正文、目标词、文体水平、覆盖率、是否半截）
+ * - `article`     生成过的短文（正文、目标词、文体水平、覆盖率、是否半截、中文译文）
  *
  * 释义在 `batch_word` 里存了快照，是为了将来词库换了释义时，历史记录仍然
  * 能还原成「你当时看到的是哪句话」。多占几十个 KB，换一份可追溯的记录。
@@ -66,19 +66,44 @@ const SCHEMA = [
      word_count INTEGER NOT NULL,
      used       INTEGER NOT NULL,
      missed     TEXT    NOT NULL DEFAULT '[]',
-     partial    INTEGER NOT NULL DEFAULT 0
+     partial    INTEGER NOT NULL DEFAULT 0,
+     translation   TEXT NOT NULL DEFAULT '[]',
+     translated_at TEXT NOT NULL DEFAULT ''
    )`,
   `CREATE INDEX IF NOT EXISTS idx_article_at ON article (created_at DESC)`,
 ];
 
-/** 建表。由 `SQLiteProvider` 的 `onInit` 调用，每次打开库都会走一遍，全部是 IF NOT EXISTS。 */
+/**
+ * 给已有的表补一列（v2 → v3 用）。
+ *
+ * 为什么不能写进 `SCHEMA` 里就算完：`CREATE TABLE IF NOT EXISTS` 对**已存在**的表
+ * 一句话都不会执行，老库永远拿不到新列。而 SQLite 又没有 `ADD COLUMN IF NOT EXISTS`，
+ * 只能先 `PRAGMA table_info` 查一遍再决定加不加。
+ *
+ * 表名与列名都是本文件里的常量，所以拼串没有注入问题（`PRAGMA` 也不支持占位符绑定）。
+ */
+async function addColumnIfMissing(
+  db: SQLiteDatabase,
+  table: string,
+  column: string,
+  ddl: string
+): Promise<void> {
+  const rows = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (rows.some((r) => r.name === column)) return;
+  await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
+/** 建表 + 补列。由 `SQLiteProvider` 的 `onInit` 调用，每次打开库都会走一遍，可重复执行。 */
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   await db.execAsync("PRAGMA journal_mode = WAL;");
   for (const sql of SCHEMA) {
     await db.execAsync(sql);
   }
   // v1 → v2 只是多了一张 article 表，全是 IF NOT EXISTS，老库打开不需要搬数据。
-  await db.runAsync("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '2')");
+  // v2 → v3 给 article 加译文两列：新库在 SCHEMA 里已经带了，老库靠下面两句补上。
+  await addColumnIfMissing(db, "article", "translation", "TEXT NOT NULL DEFAULT '[]'");
+  await addColumnIfMissing(db, "article", "translated_at", "TEXT NOT NULL DEFAULT ''");
+  await db.runAsync("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '3')");
 }
 
 /**

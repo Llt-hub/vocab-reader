@@ -24,7 +24,7 @@ import {
 
 import ArticleView from "./ArticleView";
 import { saveArticle } from "./articles";
-import { coverage, segment, type Piece } from "./highlight";
+import { coverage, segment } from "./highlight";
 import { GENRES, LEVELS, generateArticle, type Genre, type Level } from "./generate";
 import { loadSettings } from "./keys";
 import type { Session } from "./session";
@@ -57,7 +57,7 @@ export default function GenerateScreen({ session }: { session: Session }) {
   const [manual, setManual] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [article, setArticle] = useState("");
-  const [pieces, setPieces] = useState<Piece[]>([]);
+  const [usedCount, setUsedCount] = useState(0);
   const [usedWords, setUsedWords] = useState<Word[]>([]);
   const [total, setTotal] = useState(0);
   const [missedLine, setMissedLine] = useState("");
@@ -200,14 +200,15 @@ export default function GenerateScreen({ session }: { session: Session }) {
     setLive("");
 
     if (res.ok) {
-      const parts = segment(res.article, names);
-      // 「用上了几个」纯本地判定，与网页版覆盖率同一套规则——不额外请求、不多花 token
-      const cov = coverage(parts, names);
+      // 「用上了几个」纯本地判定，与网页版覆盖率同一套规则——不额外请求、不多花 token。
+      // 只在生成结束时算一次存进 state：正文渲染由 ArticleView 自己按段切、自己算高亮，
+      // 这边再算一遍只会让两处有机会不一致（比如整篇算命中、逐段算没命中）。
+      const cov = coverage(segment(res.article, names), names);
       const words = res.article.split(/\s+/).filter(Boolean).length;
       setArticle(res.article);
-      setPieces(parts);
       setUsedWords(picked);
       setTotal(names.length);
+      setUsedCount(names.length - cov.missed.length);
       setStatus("done");
       const missed =
         cov.missed.length > 0 ? `有 ${cov.missed.length} 个词没写进去：${cov.missed.join("、")}` : "";
@@ -259,7 +260,6 @@ export default function GenerateScreen({ session }: { session: Session }) {
 
   const busy = status === "running";
   const wordCount = article.split(/\s+/).filter(Boolean).length;
-  const usedCount = total - coverage(pieces, usedWords.map((w) => w.word)).missed.length;
 
   return (
     <View style={s.root}>
@@ -412,7 +412,6 @@ export default function GenerateScreen({ session }: { session: Session }) {
               <ArticleView
                 meta={`${wordCount} 词 · 用上 ${usedCount}/${total} 个目标词 · 点带底色的词看释义`}
                 body={article}
-                pieces={pieces}
                 words={usedWords}
                 footer={missedLine}
               />

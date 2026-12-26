@@ -1,11 +1,16 @@
 """`article` 表的 SQL 口径对账（纯 Python，不需要手机、不花 token）。
 
-验四件事：
-1. **老库升级**：v1（三表 + 已有作答流水）跑一遍 v2 建表，老数据不能丢、`article` 要建好、
-   `meta.schema` 要变成 2；
-2. **列表顺序**：新→旧，同一时刻按 id 倒序；
-3. **搜索口径**：词表命中排正文命中前面、同篇不重复、大小写不敏感；
-4. **字段往返**：`partial` / `used` / `missed` 存进去读出来要一致，`missed` 默认 `'[]'`。
+验五件事：
+1. **老库升级（v1→v2）**：v1（三表 + 已有作答流水）跑一遍 v2 建表，老数据不能丢、
+   `article` 要建好、`meta.schema` 变成 2；
+2. **老库升级（v2→v3）**：v2 的老 `article` 表（没有译文两列）补列之后，老文章一条不少、
+   两列拿到默认值（`'[]'` / `''`）、再跑一遍不会重复加列；
+3. **列表顺序**：新→旧，同一时刻按 id 倒序；
+4. **搜索口径**：词表命中排正文命中前面、同篇不重复、大小写不敏感；
+5. **字段往返**：`partial` / `used` / `missed` / `translation` 存进去读出来要一致，
+   `missed` / `translation` 默认 `'[]'`。
+
+v2 的 `article` DDL 不手抄——从 v3 的 DDL 里删掉译文两行得到，这样只有一份真相来源。
 
 DDL 不在这里手抄，直接从 `app/src/studyDb.ts` 的 `SCHEMA` 里抠出来——那边改了这里自动跟上，
 否则脚本自己就成了第二个真相来源。查询语句按 `articles.native.ts` 的写法复刻，
@@ -27,7 +32,8 @@ ROOT = Path(__file__).resolve().parents[2]
 STUDY_DB_TS = ROOT / "app" / "src" / "studyDb.ts"
 ARTICLES_TS = ROOT / "app" / "src" / "articles.native.ts"
 
-COLS = "id, created_at, source, genre, level, model, words, body, word_count, used, missed, partial"
+COLS = ("id, created_at, source, genre, level, model, words, body, word_count, used, missed, "
+        "partial, translation, translated_at")
 
 fails: list[str] = []
 checks = 0
@@ -52,6 +58,34 @@ def load_ddl() -> list[str]:
     return stmts
 
 
+def v2_article_ddl(v3_stmt: str) -> str:
+    """把 v3 的 `article` 建表语句删掉译文两行，得到 v2 的样子。
+
+    这样造老库不用手抄 DDL：SCHEMA 里改了列，这里自动跟上；
+    万一哪天译文列改了名，`load_ddl` 那条断言会先失败，不会静默造出一个假老库。
+    """
+    keep = [
+        line
+        for line in v3_stmt.splitlines()
+        if not line.strip().startswith(("translation ", "translated_at "))
+    ]
+    out = "\n".join(keep)
+    # 删掉最后两列之后，原来的「partial …,」变成末尾多一个逗号，SQLite 会报 near ")"
+    out = re.sub(r",(\s*\n\s*\))", r"\1", out)
+    if "translation" in out:
+        raise SystemExit("v2 DDL 里还留着 translation，列定义写法可能变了")
+    return out
+
+
+def add_column_if_missing(db: sqlite3.Connection, table: str, column: str, ddl: str) -> bool:
+    """复刻 `studyDb.ts` 的 `addColumnIfMissing`：先查列，再 ALTER。返回这次有没有真加。"""
+    names = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
+    if column in names:
+        return False
+    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    return True
+
+
 def iso(dt: datetime) -> str:
     return dt.isoformat().replace("+00:00", "Z")
 
@@ -71,6 +105,14 @@ def save(db: sqlite3.Connection, when: datetime, *, source: str = "batch", genre
     return int(cur.lastrowid)
 
 
+def save_translation(db: sqlite3.Connection, id_: int, parts: list[str]) -> None:
+    """照 `saveTranslation` 的语句来。"""
+    db.execute(
+        "UPDATE article SET translation = ?, translated_at = ? WHERE id = ?",
+        (json.dumps(parts, ensure_ascii=False), iso(datetime.now(timezone.utc)), id_),
+    )
+
+
 def as_row(r: sqlite3.Row) -> dict:
     """照 `toArticle` 的解析来。"""
     return {
@@ -84,6 +126,8 @@ def as_row(r: sqlite3.Row) -> dict:
         "partial": r["partial"] == 1,
         "model": r["model"],
         "source": r["source"],
+        "translation": json.loads(r["translation"]),
+        "translatedAt": r["translated_at"] or "",
     }
 
 
@@ -113,8 +157,9 @@ def search(db: sqlite3.Connection, query: str, limit: int = 100) -> list[dict]:
 def main() -> int:
     ddl = load_ddl()
     v1 = [s for s in ddl if "article" not in s.lower()]
-    v2_rest = [s for s in ddl if "article" in s.lower()]
-    print(f"DDL: v1 {len(v1)} 条 + article {len(v2_rest)} 条")
+    article_create_v3 = next(s for s in ddl if "CREATE TABLE" in s and "article" in s.lower())
+    article_index = [s for s in ddl if "INDEX" in s and "article" in s.lower()]
+    print(f"DDL: v1 {len(v1)} 条 + article 建表 1 条 + 索引 {len(article_index)} 条")
 
     # ---- 1. 造一个 v1 老库，灌两条作答流水 ----
     db = sqlite3.connect(":memory:")
@@ -131,30 +176,80 @@ def main() -> int:
         (iso(datetime.now(timezone.utc)),),
     )
 
-    # ---- 2. 跑 v2 建表（模拟 migrate）----
-    for s in ddl:
+    # ---- 2. 升到 v2（V0.8.8 的样子：article 只有 12 列）----
+    v2_ddl = v2_article_ddl(article_create_v3)
+    db.execute(v2_ddl)
+    for s in article_index:
         db.execute(s)
     db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '2')")
 
     check("v1 的作答流水没丢", db.execute("SELECT COUNT(*) FROM event").fetchone()[0] == 1)
     check("v1 的批次还在", db.execute("SELECT COUNT(*) FROM batch").fetchone()[0] == 1)
+    cols_v2 = {r["name"] for r in db.execute("PRAGMA table_info(article)")}
     check(
-        "meta.schema 升到 2",
-        db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0] == "2",
+        "article 在 v2 是 12 列",
+        len(cols_v2) == 12,
+        f"实际 {len(cols_v2)} 列 {sorted(cols_v2)}",
     )
-    cols = {r["name"] for r in db.execute("PRAGMA table_info(article)")}
-    check(
-        "article 12 列齐",
-        cols == {"id", "created_at", "source", "genre", "level", "model", "words", "body",
-                 "word_count", "used", "missed", "partial"},
-        f"实际 {sorted(cols)}",
-    )
-    check("重复跑 migrate 不报错（IF NOT EXISTS）", all(
-        True for s in ddl if db.execute(s) is not None
-    ))
-    print("   —— 此时 article 里应是 0 条：", db.execute("SELECT COUNT(*) FROM article").fetchone()[0])
+    check("v2 里没有 translation 列（老库就是这样）", "translation" not in cols_v2)
 
-    # ---- 3. 灌四篇 ----
+    # 老库里的文章：v2 的写入语句不带译文两列
+    old_id = save(db, datetime.now(timezone.utc) - timedelta(days=3), source="batch",
+                  genre="叙事", level="AUTO", words=["abandon"],
+                  body="An old article written before translation existed.", used=1, missed=[])
+
+    # ---- 3. 升到 v3：跑全量 DDL（IF NOT EXISTS 不会重建）+ 两句补列 ----
+    for s in ddl:
+        db.execute(s)
+    added = [
+        add_column_if_missing(db, "article", "translation", "TEXT NOT NULL DEFAULT '[]'"),
+        add_column_if_missing(db, "article", "translated_at", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '3')")
+
+    check("两句补列都真加了", added == [True, True], f"实际 {added}")
+    cols_v3 = {r["name"] for r in db.execute("PRAGMA table_info(article)")}
+    check(
+        "article 升到 14 列且与 articles.native.ts 的 COLS 一致",
+        cols_v3 == {c.strip() for c in COLS.split(",")},
+        f"多 {sorted(cols_v3 - {c.strip() for c in COLS.split(',')})} "
+        f"少 {sorted({c.strip() for c in COLS.split(',')} - cols_v3)}",
+    )
+    old = as_row(db.execute(f"SELECT {COLS} FROM article WHERE id = ?", (old_id,)).fetchone())
+    check("v2 的老文章一条没丢", old["body"].startswith("An old article"))
+    check("老文章拿到默认译文空数组（不是 null）", old["translation"] == [])
+    check("老文章 translated_at 默认空串", old["translatedAt"] == "")
+    check(
+        "meta.schema 升到 3",
+        db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0] == "3",
+    )
+    again = [
+        add_column_if_missing(db, "article", "translation", "TEXT NOT NULL DEFAULT '[]'"),
+        add_column_if_missing(db, "article", "translated_at", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    check("第二次跑补列什么都不做（幂等，不会 ALTER 报重复列）", again == [False, False])
+
+    # 给老文章补上译文，验一条 UPDATE 能落住
+    save_translation(db, old_id, ["一篇在译文功能出现之前写下的老文章。"])
+    old2 = as_row(db.execute(f"SELECT {COLS} FROM article WHERE id = ?", (old_id,)).fetchone())
+    check("v2 老文章能被补上译文", old2["translation"] == ["一篇在译文功能出现之前写下的老文章。"])
+    check("translated_at 写了时间", old2["translatedAt"].startswith("20"))
+    print("   —— 此时 article 里有 1 篇老文章（已带译文）")
+
+    # ---- 4. 新库直接建：两列本来就在 DDL 里，补列逻辑应当发现已存在 ----
+    fresh = sqlite3.connect(":memory:")
+    fresh.row_factory = sqlite3.Row
+    for s in ddl:
+        fresh.execute(s)
+    fresh_cols = {r["name"] for r in fresh.execute("PRAGMA table_info(article)")}
+    check("新库一建就有 14 列", len(fresh_cols) == 14, f"实际 {len(fresh_cols)}")
+    check(
+        "新库上补列逻辑判定「已经有了」",
+        not add_column_if_missing(fresh, "article", "translation", "TEXT NOT NULL DEFAULT '[]'"),
+    )
+    fresh.close()
+
+    # ---- 5. 灌四篇（此时库里还有那篇 v2 老文章 old_id）----
     now = datetime.now(timezone.utc)
     id_a1 = save(db, now - timedelta(hours=1), source="wrong",
                  words=["abandon", "sow"],
@@ -169,17 +264,18 @@ def main() -> int:
                  words=["harvest"], body="The sowing season ended early this year.", used=1,
                  missed=["harvest"], partial=True)
 
-    check("列表新→旧", [r["id"] for r in list_articles(db)] == [id_a4, id_a1, id_a2, id_a3])
+    check("列表新→旧（老文章按时间排在最后）",
+          [r["id"] for r in list_articles(db)] == [id_a4, id_a1, id_a2, id_a3, old_id])
 
-    # ---- 4. 搜索口径 ----
+    # ---- 6. 搜索口径 ----
     hit = search(db, "abandon")
     check(
-        "搜 abandon：词表命中的两篇在前，正文命中的 a2 在后",
-        [r["id"] for r in hit] == [id_a1, id_a3, id_a2],
+        "搜 abandon：词表命中的三篇在前，正文命中的 a2 在后",
+        [r["id"] for r in hit] == [id_a1, id_a3, old_id, id_a2],
         f"实际 {[r['id'] for r in hit]}",
     )
     check("搜 Abandon（大写）结果一样——LIKE 对 ASCII 不敏感",
-          [r["id"] for r in search(db, "Abandon")] == [id_a1, id_a3, id_a2])
+          [r["id"] for r in search(db, "Abandon")] == [id_a1, id_a3, old_id, id_a2])
     check(
         "同篇不会被列两次（a1 词表和正文都命中）",
         len({r["id"] for r in hit}) == len(hit),
@@ -194,9 +290,10 @@ def main() -> int:
         [r["id"] for r in search(db, "sowing")] == [id_a4, id_a1],
         f"实际 {[r['id'] for r in search(db, 'sowing')]}",
     )
-    check("空关键词等于全部列表", [r["id"] for r in search(db, "   ")] == [id_a4, id_a1, id_a2, id_a3])
+    check("空关键词等于全部列表",
+          [r["id"] for r in search(db, "   ")] == [id_a4, id_a1, id_a2, id_a3, old_id])
 
-    # ---- 5. 字段往返 ----
+    # ---- 7. 字段往返 ----
     a4 = next(r for r in list_articles(db) if r["id"] == id_a4)
     check("partial 存得住读得出", a4["partial"] is True)
     check("missed 往返", a4["missed"] == ["harvest"] and a4["used"] == 1)
@@ -214,8 +311,13 @@ def main() -> int:
     last_id = int(default_row.lastrowid)
     got = next(r for r in list_articles(db) if r["id"] == last_id)
     check("默认 missed 读出来是空数组不是 null", got["missed"] == [] and got["partial"] is False)
+    check(
+        "新篇的译文默认是空数组、translatedAt 是空串（界面据此判断「没翻过」）",
+        got["translation"] == [] and got["translatedAt"] == "",
+        f"实际 {got['translation']!r} / {got['translatedAt']!r}",
+    )
 
-    # ---- 6. 实现文件里还是这几句 SQL ----
+    # ---- 8. 实现文件里还是这几句 SQL ----
     ts = ARTICLES_TS.read_text(encoding="utf-8")
     for frag in (
         "ORDER BY created_at DESC, id DESC",
@@ -224,8 +326,21 @@ def main() -> int:
         '`%"${q.toLowerCase()}"%`',
         "INSERT INTO article",
         "partial ? 1 : 0",
+        "UPDATE article SET translation = ?, translated_at = ? WHERE id = ?",
+        "JSON.stringify(parts)",
     ):
         check(f"articles.native.ts 仍含：{frag}", frag in ts)
+
+    # 补列的 DDL 与这里造的 v2 老库必须对得上，否则脚本验的是一套、真机跑的是另一套
+    dbts = STUDY_DB_TS.read_text(encoding="utf-8")
+    for frag in (
+        "await addColumnIfMissing(db, \"article\", \"translation\", \"TEXT NOT NULL DEFAULT '[]'\")",
+        "await addColumnIfMissing(db, \"article\", \"translated_at\", \"TEXT NOT NULL DEFAULT ''\")",
+        'PRAGMA table_info(${table})',
+        "ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}",
+        "VALUES ('schema', '3')",
+    ):
+        check(f"studyDb.ts 仍含：{frag}", frag in dbts)
 
     print()
     if fails:

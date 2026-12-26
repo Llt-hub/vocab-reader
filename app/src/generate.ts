@@ -17,9 +17,7 @@
  * 失败一律带诊断：连头等了几秒、收到几段几字节、是思考还是正文——没有这些，
  * "生成不通"就只能靠猜，一次真机实测要花掉十分钟。
  */
-import { fetch as expoFetch } from "expo/fetch";
-
-import { loadSettings } from "./keys";
+import { streamChat, type ChatMessage } from "./chat";
 
 export type Genre = "叙事" | "说明" | "议论" | "评论" | "对话";
 
@@ -78,8 +76,6 @@ const GENRE_HINTS: Record<Genre, string> = {
     "（出现分歧、追问、让步或结论），不要用旁白替他们总结。",
 };
 
-export type ChatMessage = { role: "system" | "user"; content: string };
-
 /** 与 `prompt_builder.build()` 同构：system 一段、user 一段。 */
 export function buildMessages(words: string[], genre: Genre, level: Level): ChatMessage[] {
   if (words.length === 0) throw new Error("词表为空，无法生成 prompt。");
@@ -131,41 +127,6 @@ function cleanArticle(raw: string): string {
   return text.replace(/\r\n/g, "\n").trim();
 }
 
-/**
- * 兜底解码：万一平台忽略了 `stream: true`、直接回一整段 JSON。
- * 依次试「整段 JSON」→「data: 行拼起来」→「正文里第一个 { 到最后一个 }」。
- */
-function extractWhole(raw: string): string {
-  const tryJson = (s: string): string => {
-    try {
-      const o = JSON.parse(s) as { choices?: { message?: { content?: string } }[] };
-      const c = o?.choices?.[0]?.message?.content;
-      return typeof c === "string" ? c : "";
-    } catch {
-      return "";
-    }
-  };
-
-  const direct = tryJson(raw.trim());
-  if (direct) return direct;
-
-  const joined = raw
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith("data:"))
-    .map((l) => l.slice(5).trim())
-    .filter((l) => l && l !== "[DONE]")
-    .join("");
-  if (joined) {
-    const piece = tryJson(joined);
-    if (piece) return piece;
-  }
-
-  const a = raw.indexOf("{");
-  const b = raw.lastIndexOf("}");
-  if (a >= 0 && b > a) return tryJson(raw.slice(a, b + 1));
-  return "";
-}
 
 export type GenOk = {
   ok: true;
@@ -186,22 +147,15 @@ export type GenOpts = {
   onThinking?: () => void;
 };
 
-/**
- * 多久没有任何新内容就认为链路死了。
- *
- * 45 秒不够：实测 qwen3.8-flash 在这条链路上首字节就能拖过 45 秒。给到 75 秒，
- * 宁可多等一会儿也别把一次正常的慢请求判死。
- */
-const IDLE_MS = 75_000;
-/** 整体上限。200 词正文正常 10–30 秒，留足排队与长文余量。 */
-const HARD_MS = 180_000;
-
 /** 200–400 词正文约 350–600 token；给 2200 够正文档位，也防模型跑飞。 */
 const MAX_TOKENS = 2200;
 
 /**
- * 发一次生成请求（流式）。失败按原因分档给话——这几种的处理方式完全不同：
- * 改设置（401/404）、等一会儿（429）、重试（超时/断网）、没钱（402）。
+ * 发一次生成请求。
+ *
+ * 请求本身（超时判死、错误分档、对 qwen3 关思考、平台忽略 stream 的兜底）
+ * 全在 `chat.ts` 的 `streamChat()` 里——翻译用的是同一个客户端。
+ * 这里只剩三件它该管的事：拼提示词、把回来的东西洗成正文、把字段换个名字。
  */
 export async function generateArticle(
   words: string[],
@@ -209,214 +163,24 @@ export async function generateArticle(
   level: Level,
   opts: GenOpts = {}
 ): Promise<GenOutcome> {
-  const settings = await loadSettings();
-  if (!settings) {
-    return { ok: false, text: "还没填 key：去「我的」页填一次，再回来生成", retryable: false };
-  }
-  const base = settings.baseUrl.replace(/\/+$/, "");
-  if (!base || !settings.model) {
-    return { ok: false, text: "服务商地址或模型名是空的：去「我的」页补上", retryable: false };
-  }
-
-  const started = Date.now();
-  const ctrl = new AbortController();
-
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  const touch = () => {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => ctrl.abort(), IDLE_MS);
-  };
-  touch();
-  const hardTimer = setTimeout(() => ctrl.abort(), HARD_MS);
-
-  const onOuterAbort = () => ctrl.abort();
-  opts.signal?.addEventListener("abort", onOuterAbort);
-
-  // 诊断：这几个数决定"下次该改哪儿"，比任何日志都直接
-  let headersMs = 0; // fetch 拿到响应头的时刻（0 = 根本没等到）
-  let chunks = 0; // 读到多少段 body
-  let bytes = 0; // 一共多少字节
-  let deltas = 0; // 解析出多少段正文
-  let thinks = 0; // 解析出多少段思考
-  let hasReader = false;
-  let raw = "";
-  let article = "";
-
-  const thinkingOff = /^qwen3/i.test(settings.model);
-
-  const send = (extra: Record<string, unknown>) =>
-    expoFetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-        Authorization: `Bearer ${settings.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: settings.model,
-        messages: buildMessages(words, genre, level),
-        stream: true,
-        max_tokens: MAX_TOKENS,
-        // 不设 temperature：网页版也没设，让各家用自己的默认值
-        ...extra,
-      }),
-      signal: ctrl.signal,
-    });
-
+  // 拼提示词放在请求外面之后，`buildMessages` 的抛错不再被 streamChat 的 catch 顺手接住。
+  // 这里自己接：词表为空是调用方的问题，不该报成「连不上」。
+  let messages: ChatMessage[];
   try {
-    let res = await send(thinkingOff ? { enable_thinking: false } : {});
-    headersMs = Date.now() - started;
-
-    if (!res.ok) {
-      let body = await res.text().catch(() => "");
-
-      // qwen3 的关思考字段若被这家不认，去掉重发一次，别让一个可选参数把主流程卡死
-      if (res.status === 400 && thinkingOff && /thinking|unknown|unrecognized|invalid/i.test(body)) {
-        res = await send({});
-        headersMs = Date.now() - started;
-        body = res.ok ? "" : await res.text().catch(() => "");
-      }
-
-      if (!res.ok) {
-        const brief = body.replace(/\s+/g, " ").slice(0, 130);
-        if (res.status === 401 || res.status === 403) {
-          return {
-            ok: false,
-            text: `key 不被接受（${res.status}）：去「我的」页重新填一次`,
-            retryable: false,
-          };
-        }
-        if (res.status === 402) {
-          return { ok: false, text: "余额不足（402）：控制台充一点，或者换一把 key", retryable: false };
-        }
-        if (res.status === 429) {
-          return { ok: false, text: "被限流了（429）：等半分钟再试", retryable: true };
-        }
-        if (res.status === 404) {
-          return {
-            ok: false,
-            text: `地址或模型名不对（404）：现在填的是 ${settings.model}`,
-            retryable: false,
-          };
-        }
-        return { ok: false, text: `${res.status}：${brief || "服务商没给说明"}`, retryable: true };
-      }
-    }
-
-    const reader = res.body?.getReader();
-    hasReader = !!reader;
-
-    if (!reader) {
-      // 拿不到 body 流：退回整段读，再想办法解出正文
-      raw = await res.text().catch(() => "");
-      bytes = raw.length;
-      article = extractWhole(raw);
-    } else {
-      const hasDecoder = typeof TextDecoder !== "undefined";
-      const decoder = hasDecoder ? new TextDecoder() : null;
-      /** 没有 TextDecoder 时按字节硬抻——英文正文是 ASCII，够用。 */
-      const decode = (u8: Uint8Array): string => {
-        if (decoder) return decoder.decode(u8, { stream: true });
-        let s = "";
-        for (let i = 0; i < u8.length; i += 1) s += String.fromCharCode(u8[i]);
-        return s;
-      };
-
-      let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-
-        chunks += 1;
-        bytes += value.length;
-        touch();
-
-        const text = decode(value);
-        raw += text;
-        buf += text;
-
-        let nl = buf.indexOf("\n");
-        while (nl >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          nl = buf.indexOf("\n");
-          if (!line || line.startsWith(":")) continue;
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const j = JSON.parse(payload) as {
-              choices?: { delta?: { content?: string; reasoning_content?: string } }[];
-            };
-            const delta = j.choices?.[0]?.delta;
-            const reasoning = delta?.reasoning_content ?? "";
-            if (reasoning) {
-              thinks += 1;
-              opts.onThinking?.();
-            }
-            const d = delta?.content ?? "";
-            if (d) {
-              deltas += 1;
-              article += d;
-              opts.onDelta?.(d);
-            }
-          } catch {
-            // 这一行不是完整 JSON：跳过，下一行继续
-          }
-        }
-      }
-
-      // 平台可能忽略 stream、直接给整段 JSON：这时候正文还没解出来
-      if (!article.trim() && raw.trim()) article = extractWhole(raw);
-    }
-
-    const ms = Date.now() - started;
-    const cleaned = cleanArticle(article);
-
-    if (!cleaned) {
-      // HTTP 200 但正文空：把"收到了什么"如实说出来，别只说一句"失败"
-      const peek = raw.replace(/\s+/g, " ").trim().slice(0, 110);
-      const got = hasReader
-        ? `收到 ${chunks} 段 / ${bytes} 字节，正文 0 段、思考 ${thinks} 段`
-        : `没有 body 流，整段读了 ${bytes} 字节`;
-      return {
-        ok: false,
-        text: peek ? `${got}，没解出正文：${peek}` : `${got}：服务端一个字都没给`,
-        retryable: true,
-      };
-    }
-    if (opts.signal?.aborted) return { ok: false, text: "已取消", retryable: true };
-    return { ok: true, article: cleaned, ms, model: settings.model };
+    messages = buildMessages(words, genre, level);
   } catch (e: unknown) {
-    const ms = Date.now() - started;
-    const low = String(e).toLowerCase();
-
-    // 已经收到正文就先把半篇交出去，别让它跟着异常一起丢掉
-    const partial = cleanArticle(article);
-    if (partial) {
-      return { ok: true, article: partial, ms, model: settings.model, partial: true };
-    }
-
-    if (opts.signal?.aborted) return { ok: false, text: "已取消", retryable: true };
-
-    if (low.includes("abort") || low.includes("cancel") || low.includes("timeout")) {
-      const waited = Math.round(ms / 1000);
-      // 响应头都没到 vs 头到了但 body 不动，是两种完全不同的病
-      const where =
-        headersMs === 0
-          ? `${waited} 秒连响应头都没收到`
-          : `响应头 ${(headersMs / 1000).toFixed(1)} 秒就到了，之后 ${waited - Math.round(headersMs / 1000)} 秒只收到 ${chunks} 段 / ${bytes} 字节，正文 0 段、思考 ${thinks} 段`;
-      return {
-        ok: false,
-        text: `卡住了：${where}。这不是 key 的问题——再试一次，或换个模型试试`,
-        retryable: true,
-      };
-    }
-    return { ok: false, text: `连不上：${String(e)}`, retryable: true };
-  } finally {
-    if (idleTimer) clearTimeout(idleTimer);
-    clearTimeout(hardTimer);
-    opts.signal?.removeEventListener("abort", onOuterAbort);
+    return { ok: false, text: e instanceof Error ? e.message : String(e), retryable: false };
   }
+
+  const r = await streamChat(messages, {
+    signal: opts.signal,
+    onDelta: opts.onDelta,
+    onThinking: opts.onThinking,
+    action: "生成",
+    what: "正文",
+    clean: cleanArticle,
+    maxTokens: MAX_TOKENS,
+  });
+  if (!r.ok) return r;
+  return { ok: true, article: r.text, ms: r.ms, model: r.model, partial: r.partial };
 }
