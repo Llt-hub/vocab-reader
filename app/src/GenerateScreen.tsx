@@ -22,9 +22,13 @@ import {
   View,
 } from "react-native";
 
+import ArticleView from "./ArticleView";
+import { saveArticle } from "./articles";
 import { coverage, segment, type Piece } from "./highlight";
 import { GENRES, LEVELS, generateArticle, type Genre, type Level } from "./generate";
+import { loadSettings } from "./keys";
 import type { Session } from "./session";
+import { useStudyDbOptional } from "./studyDb";
 import { C } from "./theme";
 import type { Word } from "./types";
 
@@ -59,7 +63,8 @@ export default function GenerateScreen({ session }: { session: Session }) {
   const [missedLine, setMissedLine] = useState("");
   const [failText, setFailText] = useState("");
   const [canRetry, setCanRetry] = useState(false);
-  const [sel, setSel] = useState<Word | null>(null);
+  /** 存历史失败时的一句话（不影响正文展示，只是告诉你这篇没留下来）。 */
+  const [saveNote, setSaveNote] = useState("");
   const [elapsed, setElapsed] = useState(0);
   /** 流式收到的正文。每 500ms 刷一次界面，不是每个 token 都 setState。 */
   const [live, setLive] = useState("");
@@ -96,12 +101,7 @@ export default function GenerateScreen({ session }: { session: Session }) {
 
   useEffect(() => stopTimer, [stopTimer]);
 
-  /** 释义按原词索引：正文里命中的是目标词本身，不是那个变形。 */
-  const defs = useMemo(() => {
-    const m = new Map<string, Word>();
-    for (const w of usedWords) m.set(w.word, w);
-    return m;
-  }, [usedWords]);
+  const study = useStudyDbOptional();
 
   /**
    * 取词。注意依赖只写具体的几个字段（不写 `session`）——`useSession` 每次渲染
@@ -146,8 +146,8 @@ export default function GenerateScreen({ session }: { session: Session }) {
   const run = useCallback(async () => {
     if (status === "running") return;
 
-    setSel(null);
     setMissedLine("");
+    setSaveNote("");
     const picked = (await collect()).filter((w) => !offRef.current.includes(w.word));
     if (picked.length === 0) {
       const why =
@@ -203,6 +203,7 @@ export default function GenerateScreen({ session }: { session: Session }) {
       const parts = segment(res.article, names);
       // 「用上了几个」纯本地判定，与网页版覆盖率同一套规则——不额外请求、不多花 token
       const cov = coverage(parts, names);
+      const words = res.article.split(/\s+/).filter(Boolean).length;
       setArticle(res.article);
       setPieces(parts);
       setUsedWords(picked);
@@ -215,12 +216,40 @@ export default function GenerateScreen({ session }: { session: Session }) {
           ? ["只写到一半就断了，下面是已经收到的部分", missed].filter(Boolean).join("；")
           : missed
       );
+
+      // 存历史：先让界面出结果，写库在后面跑完。失败了正文照样能读，只是那句提示会出来。
+      setSaveNote("");
+      const db = study;
+      if (!db) {
+        // 浏览器预览没有 study.db，什么都不说——那边的历史页本来就会说明自己不可用
+      } else {
+        void (async () => {
+          try {
+            const st = await loadSettings();
+            const id = await saveArticle(db, {
+              source,
+              genre,
+              level,
+              model: st?.model ?? "",
+              words: names,
+              body: res.article,
+              wordCount: words,
+              used: names.length - cov.missed.length,
+              missed: cov.missed,
+              partial: Boolean(res.partial),
+            });
+            if (id <= 0) setSaveNote("这篇好像没存进历史");
+          } catch (e: unknown) {
+            setSaveNote(`这篇没存进历史：${String(e)}`);
+          }
+        })();
+      }
     } else {
       setStatus("fail");
       setFailText(res.text);
       setCanRetry(res.retryable);
     }
-  }, [status, collect, source, genre, level, stopTimer, preview.length]);
+  }, [status, collect, source, genre, level, stopTimer, preview.length, study]);
 
   const cancel = () => {
     abortRef.current?.abort();
@@ -378,47 +407,20 @@ export default function GenerateScreen({ session }: { session: Session }) {
         ) : null}
 
         {status === "done" ? (
-          <View style={s.card}>
-            <Text style={s.meta}>
-              {wordCount} 词 · 用上 {usedCount}/{total} 个目标词 · 点带底色的词看释义
-            </Text>
-            <Text style={s.article}>
-              {pieces.map((p, i) =>
-                p.word ? (
-                  <Text
-                    key={i}
-                    style={s.hit}
-                    onPress={() => setSel(defs.get(p.word as string) ?? null)}
-                    suppressHighlighting
-                  >
-                    {p.text}
-                  </Text>
-                ) : (
-                  <Text key={i}>{p.text}</Text>
-                )
-              )}
-            </Text>
-            {missedLine ? <Text style={s.missed}>{missedLine}</Text> : null}
-          </View>
+          <>
+            <View style={s.doneBox}>
+              <ArticleView
+                meta={`${wordCount} 词 · 用上 ${usedCount}/${total} 个目标词 · 点带底色的词看释义`}
+                body={article}
+                pieces={pieces}
+                words={usedWords}
+                footer={missedLine}
+              />
+            </View>
+            {saveNote ? <Text style={s.saveNote}>{saveNote}</Text> : null}
+          </>
         ) : null}
       </ScrollView>
-
-      {/* 浮层：点别处收起，自己不消失 */}
-      {sel ? (
-        <Pressable style={s.backdrop} onPress={() => setSel(null)} accessibilityRole="button">
-          <Pressable style={s.sheet} onPress={() => {}}>
-            <View style={s.sheetHead}>
-              <Text style={s.sheetWord}>{sel.word}</Text>
-              {sel.pos ? <Text style={s.sheetPos}>{sel.pos}</Text> : null}
-            </View>
-            {sel.phonetic ? <Text style={s.sheetPhon}>{sel.phonetic}</Text> : null}
-            <ScrollView style={s.sheetBody}>
-              <Text style={s.sheetDef}>{sel.definition || "词库里没有这条释义"}</Text>
-            </ScrollView>
-            <Text style={s.sheetFoot}>点空白处收起</Text>
-          </Pressable>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -516,44 +518,7 @@ const s = StyleSheet.create({
   },
   liveText: { color: C.ink, fontSize: 15, lineHeight: 23 },
 
-  card: {
-    marginTop: 16,
-    backgroundColor: C.card,
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: C.line,
-  },
-  meta: { fontSize: 11, color: C.muted, marginBottom: 10 },
-  article: { fontSize: 16, lineHeight: 27, color: C.ink },
-  hit: { color: "#1F6FCC", backgroundColor: "#EDF5FF", fontWeight: "600" },
-  missed: { marginTop: 10, fontSize: 11, color: C.muted },
-
-  backdrop: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(20,22,30,0.12)",
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    backgroundColor: C.card,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    paddingHorizontal: 18,
-    paddingTop: 14,
-    paddingBottom: 18,
-    maxHeight: "40%",
-    borderTopWidth: 1,
-    borderColor: C.line,
-  },
-  sheetHead: { flexDirection: "row", alignItems: "baseline", gap: 8 },
-  sheetWord: { fontSize: 20, fontWeight: "700", color: C.ink },
-  sheetPos: { fontSize: 12, color: C.muted },
-  sheetPhon: { fontSize: 13, color: C.muted, marginTop: 2 },
-  sheetBody: { marginTop: 10 },
-  sheetDef: { fontSize: 15, lineHeight: 23, color: C.ink },
-  sheetFoot: { marginTop: 10, fontSize: 11, color: C.muted },
+  // 正文本体在 ArticleView 里（和历史详情页共用），这里只管位置
+  doneBox: { marginTop: 16 },
+  saveNote: { marginTop: 8, fontSize: 11, color: "#B3261E" },
 });

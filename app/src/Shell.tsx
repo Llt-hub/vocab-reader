@@ -1,5 +1,5 @@
 /**
- * App 的壳：底部三个 tab（背单词 / 生成 / 我的）。
+ * App 的壳：底部四个 tab（背单词 / 生成 / 历史 / 我的）。
  *
  * 为什么不用 expo-router 或 react-navigation：
  * - 只有三页、没有页面栈、没有返回手势，导航能力全用不上；
@@ -9,6 +9,7 @@
  *
  * 三个页面**同时挂载**，只切 `display`：切回「背单词」时 `useSession` 不会重新读库，
  * 卡片和进度原样还在。等以后某一页真需要"每次进来都刷新"，再单独加。
+ * （「历史」页靠 `active` 这个 prop 在切进来时重读——它必须刷新，否则刚写完的那篇看不见。）
  *
  * 底部高度不写死：Android 上有三键导航、手势导航、甚至导航栏隐藏三种情况，
  * 底部被遮住多少只有系统知道。所以取 `useSafeAreaInsets().bottom` 当内边距，
@@ -21,6 +22,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 
 import { C } from "./theme";
 import GenerateScreen from "./GenerateScreen";
+import HistoryScreen from "./HistoryScreen";
 import MeScreen from "./MeScreen";
 import StudyScreen from "./StudyScreen";
 import { useSession } from "./session";
@@ -31,6 +33,7 @@ const BATCH = 12;
 const TABS = [
   { key: "study", label: "背单词", icon: "📖" },
   { key: "generate", label: "生成", icon: "✍️" },
+  { key: "history", label: "历史", icon: "🗂️" },
   { key: "me", label: "我的", icon: "👤" },
 ] as const;
 
@@ -54,7 +57,7 @@ function ShellBody() {
   const padBottom = Math.max(insets.bottom, 8);
 
   // 会话提到这里：背单词页和生成页必须看同一批词，否则「用这批词写」是假的。
-  // 三页同时挂载、只切 display，所以提到这一层不会导致重复建批。
+  // 四页同时挂载、只切 display，所以提到这一层不会导致重复建批。
   const session = useSession(BATCH);
 
   return (
@@ -65,6 +68,9 @@ function ShellBody() {
         </Page>
         <Page on={tab === "generate"}>
           <GenerateScreen session={session} />
+        </Page>
+        <Page on={tab === "history"}>
+          <HistoryScreen session={session} active={tab === "history"} />
         </Page>
         <Page on={tab === "me"}>
           <MeScreen />
