@@ -17,6 +17,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import ArticleView from "./ArticleView";
 import { supported, useArticles, type Article } from "./articles";
@@ -73,8 +74,16 @@ export default function HistoryScreen({
   active: boolean;
 }) {
   const hist = useArticles(active);
+  const insets = useSafeAreaInsets();
   const [detail, setDetail] = useState<Article | null>(null);
   const [words, setWords] = useState<Word[]>([]);
+
+  /**
+   * 顶部要避开状态栏。安卓 15 起强制 edge-to-edge，内容会画到状态栏下面；
+   * 其它页面顶上是滚动内容、压住一点还能滚出来，而详情页这条 bar 是固定在最上面的，
+   * 一旦被压住「‹ 历史」就点不到了（真机上就是这个问题）。
+   */
+  const padTop = 16 + insets.top;
 
   // 点开某篇时把目标词的释义从词库查回来
   useEffect(() => {
@@ -106,7 +115,7 @@ export default function HistoryScreen({
   if (!supported) {
     return (
       <View style={s.root}>
-        <ScrollView contentContainerStyle={s.scroll}>
+        <ScrollView contentContainerStyle={[s.scroll, { paddingTop: padTop }]}>
           <Text style={s.title}>历史</Text>
           <Text style={s.sub}>生成过的短文都存在手机里。</Text>
           <View style={s.empty}>
@@ -122,15 +131,21 @@ export default function HistoryScreen({
   if (detail) {
     return (
       <View style={s.root}>
-        <View style={s.detailBar}>
-          <Pressable onPress={() => setDetail(null)} style={s.back} accessibilityRole="button">
+        <View style={[s.detailBar, { paddingTop: 12 + insets.top }]}>
+          <Pressable
+            onPress={() => setDetail(null)}
+            style={s.back}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="返回历史列表"
+          >
             <Text style={s.backText}>‹ 历史</Text>
           </Pressable>
           <Text style={s.detailWhen}>
             {dayLabel(detail.createdAt)} {clock(detail.createdAt)}
           </Text>
         </View>
-        <ScrollView contentContainerStyle={s.scroll}>
+        <ScrollView contentContainerStyle={[s.scroll, { paddingTop: 16 }]}>
           <ArticleView
             meta={`${detail.wordCount} 词 · 用上 ${detail.used}/${detail.words.length} 个目标词 · ${detail.genre}·${
               LEVEL_LABEL[detail.level] ?? detail.level
@@ -154,7 +169,10 @@ export default function HistoryScreen({
 
   return (
     <View style={s.root}>
-      <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[s.scroll, { paddingTop: padTop }]}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={s.title}>历史</Text>
         <Text style={s.sub}>
           {hist.items.length > 0 ? `共 ${hist.items.length} 篇 · 新→旧` : "生成过的短文都存在手机里"}
