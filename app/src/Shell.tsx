@@ -11,9 +11,12 @@
  * 卡片和进度原样还在。等以后某一页真需要"每次进来都刷新"，再单独加。
  * （「历史」页靠 `active` 这个 prop 在切进来时重读——它必须刷新，否则刚写完的那篇看不见。）
  *
- * 底部高度不写死：Android 上有三键导航、手势导航、甚至导航栏隐藏三种情况，
- * 底部被遮住多少只有系统知道。所以取 `useSafeAreaInsets().bottom` 当内边距，
- * 三键导航下 tab 就自动被抬到导航栏上方。
+ * 上下两条边都不写死：Android 上有三键导航、手势导航、刘海/挖孔/灵动岛，
+ * 被遮住多少只有系统知道。所以顶部取 `insets.top`、底部取 `insets.bottom`，
+ * 都在这一层补——各页只管自己的内容留白，不再各自猜一个 64。
+ *
+ * 为什么顶部补在 body 而不是各页：Android 15 起强制 edge-to-edge，内容默认画到
+ * 状态栏底下。补一次比让四页各补一次更不容易漏（此前「生成」页标题就被状态栏切了）。
  */
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -55,14 +58,13 @@ function ShellBody() {
   const insets = useSafeAreaInsets();
   // 浏览器里 insets 全是 0，兜一个 8 免得贴边
   const padBottom = Math.max(insets.bottom, 8);
-
   // 会话提到这里：背单词页和生成页必须看同一批词，否则「用这批词写」是假的。
   // 四页同时挂载、只切 display，所以提到这一层不会导致重复建批。
   const session = useSession(BATCH);
 
   return (
     <View style={s.root}>
-      <View style={s.body}>
+      <View style={[s.body, { paddingTop: insets.top }]}>
         <Page on={tab === "study"}>
           <StudyScreen session={session} />
         </Page>

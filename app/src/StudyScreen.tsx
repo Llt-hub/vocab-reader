@@ -104,7 +104,7 @@ export default function StudyScreen({ session }: { session: Session }) {
 
       <View style={s.head}>
         <View style={s.headLeft}>
-          <Text style={s.brand}>vocab-reader</Text>
+          <Text style={s.brand}>背词短文</Text>
           {resumed ? (
             <View style={s.tag}>
               <Text style={s.tagText}>续上次</Text>
@@ -178,7 +178,8 @@ const s = StyleSheet.create({
   page: {
     flex: 1,
     backgroundColor: C.bg,
-    paddingTop: 64,
+    // 顶部安全区由 Shell 统一补，这里只留内容自己的呼吸空间
+    paddingTop: 24,
     paddingHorizontal: 20,
     paddingBottom: 28,
   },

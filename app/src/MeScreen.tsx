@@ -103,7 +103,7 @@ export default function MeScreen() {
       <StatusBar style="dark" />
 
       <View style={s.head}>
-        <Text style={s.brand}>vocab-reader</Text>
+        <Text style={s.brand}>背词短文</Text>
         <View style={[s.tag, saved ? s.tagOn : null]}>
           <Text style={[s.tagText, saved ? s.tagTextOn : null]}>
             {saved ? "已配置" : "未配置"}
@@ -228,7 +228,8 @@ const s = StyleSheet.create({
   page: {
     flex: 1,
     backgroundColor: C.bg,
-    paddingTop: 64,
+    // 顶部安全区由 Shell 统一补，这里只留内容自己的呼吸空间
+    paddingTop: 24,
     paddingHorizontal: 20,
     paddingBottom: 12,
   },

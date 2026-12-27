@@ -73,11 +73,11 @@ export default function HistoryScreen({
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
 
   /**
-   * 顶部要避开状态栏。安卓 15 起强制 edge-to-edge，内容会画到状态栏下面；
-   * 其它页面顶上是滚动内容、压住一点还能滚出来，而详情页这条 bar 是固定在最上面的，
-   * 一旦被压住「‹ 历史」就点不到了（真机上就是这个问题）。
+   * 顶部安全区由 Shell 统一补过一次了（见 Shell.tsx），这里只留内容留白。
+   * 详情页那条 bar 之所以曾经被状态栏压住，是因为四个页面没有一个地方统一补 top；
+   * 现在补在 Shell 的 body 上，固定 bar 和滚动内容一起往下让。
    */
-  const padTop = 16 + insets.top;
+  const padTop = 16;
 
   const stopTick = useCallback(() => {
     if (tick.current) {
@@ -258,7 +258,7 @@ export default function HistoryScreen({
     const hasZh = !!tr;
     return (
       <View style={s.root}>
-        <View style={[s.detailBar, { paddingTop: 12 + insets.top }]}>
+        <View style={[s.detailBar, { paddingTop: 12 }]}>
           <Pressable
             onPress={() => setDetail(null)}
             style={s.back}
