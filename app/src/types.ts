@@ -13,6 +13,6 @@ export type Result = (typeof RESULTS)[number];
 export const RESULT_LABELS: Record<Result, string> = {
   unknown: "忘了",
   hard: "吃力",
-  known: "认识",
-  easy: "简单",
+  known: "想起",
+  easy: "秒答",
 };
