@@ -72,7 +72,7 @@ export default function StudyScreen({ session }: { session: Session }) {
         <StatusBar style="dark" />
         <Text style={s.endTitle}>这一批背完了</Text>
         <Text style={s.endLine}>
-          {total} 个词 · 忘了 {forgotten} 个 · 认识及以上 {total - forgotten} 个
+          {total} 个词 · 忘了 {forgotten} 个 · 想起及以上 {total - forgotten} 个
         </Text>
         <Text style={s.endNote}>
           {kind === "review" ? "这批是今天到期的复习词" : "这批是新词"}
