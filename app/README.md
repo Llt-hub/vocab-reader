@@ -61,7 +61,14 @@ npx expo start --port 8081
 | Android SDK | platform 36 + build-tools 36.0.0 + NDK 28.2 + **CMake 3.31.6**（`D:\Android\Sdk`） |
 | Gradle 用户目录 | `D:\Android\gradle-home`，`GRADLE_USER_HOME` 指过去 |
 
-三条命令：
+**第一次打包前**先确认 `app/assets/lexicon.db` 在。它被 gitignore 了，clone 下来没有，
+要从仓库里的 `data/lexicon/*.json` 生成一次（5.1 MB、58,185 词）：
+
+```powershell
+.venv\Scripts\python.exe tools\build_lexicon_sqlite.py
+```
+
+然后三条命令：
 
 ```powershell
 cd app
