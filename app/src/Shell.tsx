@@ -18,7 +18,7 @@
  * 为什么顶部补在 body 而不是各页：Android 15 起强制 edge-to-edge，内容默认画到
  * 状态栏底下。补一次比让四页各补一次更不容易漏（此前「生成」页标题就被状态栏切了）。
  */
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -55,6 +55,14 @@ export default function Shell() {
 
 function ShellBody() {
   const [tab, setTab] = useState<TabKey>("study");
+  /**
+   * 生成页写完一篇后，「打开这篇」要跳到历史详情。
+   * 这里只放一个 id：传 0 表示没有待打开的篇目，历史页打开后回调清掉，
+   * 免得下次切到历史又自己弹出来。
+   */
+  const [openId, setOpenId] = useState(0);
+  // 传成内联箭头函数会让历史页那个 effect 每渲染一次都重跑，这里钉死一个
+  const closeOpened = useCallback(() => setOpenId(0), []);
   const insets = useSafeAreaInsets();
   // 浏览器里 insets 全是 0，兜一个 8 免得贴边
   const padBottom = Math.max(insets.bottom, 8);
@@ -69,10 +77,21 @@ function ShellBody() {
           <StudyScreen session={session} />
         </Page>
         <Page on={tab === "generate"}>
-          <GenerateScreen session={session} />
+          <GenerateScreen
+            session={session}
+            onOpenSaved={(id) => {
+              setOpenId(id);
+              setTab("history");
+            }}
+          />
         </Page>
         <Page on={tab === "history"}>
-          <HistoryScreen session={session} active={tab === "history"} />
+          <HistoryScreen
+            session={session}
+            active={tab === "history"}
+            openId={openId}
+            onOpened={closeOpened}
+          />
         </Page>
         <Page on={tab === "me"}>
           <MeScreen />

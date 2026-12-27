@@ -24,7 +24,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import ArticleView from "./ArticleView";
-import { saveTranslation, supported, useArticles, type Article } from "./articles";
+import { getArticle, saveTranslation, supported, useArticles, type Article } from "./articles";
 import { shareText } from "./exportFile";
 import {
   articleText,
@@ -48,10 +48,16 @@ type ExportKind = "txt" | "txtZh" | "csv";
 export default function HistoryScreen({
   session,
   active,
+  openId = 0,
+  onOpened,
 }: {
   session: Session;
   /** 当前是不是这个 tab（三页同时挂载，靠它触发重读）。 */
   active: boolean;
+  /** 生成页刚写完那篇的 id：非 0 就自动打开它的详情（0 = 没有请求）。 */
+  openId?: number;
+  /** 打开完告诉 Shell 可以清掉了，否则每次切回历史都会自己弹出来。 */
+  onOpened?: () => void;
 }) {
   const hist = useArticles(active);
   const db = useStudyDbOptional();
@@ -121,6 +127,24 @@ export default function HistoryScreen({
       alive = false;
     };
   }, [detail, session.lookup]);
+
+  /**
+   * 生成页写完点「打开这篇」：Shell 只递一个 id 过来，这边自己去库里取。
+   * 不从 `hist.items` 里找——切过来时列表可能还没重读完（`active` 刚变 true），
+   * 而那篇恰恰是最新的一条，找不到会变成「点了没反应」。
+   */
+  useEffect(() => {
+    if (!active || !openId || !db) return;
+    let alive = true;
+    void getArticle(db, openId).then((a) => {
+      if (!alive) return;
+      if (a) setDetail(a);
+      onOpened?.();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [active, openId, db, onOpened]);
 
   /**
    * 整篇一次翻。成功就落库——一次翻译是花了钱的，下次打开不该再翻一遍。

@@ -50,7 +50,14 @@ const SOURCE_HINT: Record<SourceId, string> = {
 
 type Status = "idle" | "running" | "done" | "fail";
 
-export default function GenerateScreen({ session }: { session: Session }) {
+export default function GenerateScreen({
+  session,
+  onOpenSaved,
+}: {
+  session: Session;
+  /** 写完后跳到历史详情去读那一篇。翻译和导出都在那边，不在这里再做一套。 */
+  onOpenSaved?: (id: number) => void;
+}) {
   const [source, setSource] = useState<SourceId>("batch");
   const [genre, setGenre] = useState<Genre>("叙事");
   const [level, setLevel] = useState<Level>("AUTO");
@@ -65,6 +72,8 @@ export default function GenerateScreen({ session }: { session: Session }) {
   const [canRetry, setCanRetry] = useState(false);
   /** 存历史失败时的一句话（不影响正文展示，只是告诉你这篇没留下来）。 */
   const [saveNote, setSaveNote] = useState("");
+  /** 这篇在历史里的 id（0 = 还没存进去）。存进去才给「看这篇」的入口。 */
+  const [savedId, setSavedId] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   /** 流式收到的正文。每 500ms 刷一次界面，不是每个 token 都 setState。 */
   const [live, setLive] = useState("");
@@ -148,6 +157,7 @@ export default function GenerateScreen({ session }: { session: Session }) {
 
     setMissedLine("");
     setSaveNote("");
+    setSavedId(0);
     const picked = (await collect()).filter((w) => !offRef.current.includes(w.word));
     if (picked.length === 0) {
       const why =
@@ -240,6 +250,7 @@ export default function GenerateScreen({ session }: { session: Session }) {
               partial: Boolean(res.partial),
             });
             if (id <= 0) setSaveNote("这篇好像没存进历史");
+            else setSavedId(id);
           } catch (e: unknown) {
             setSaveNote(`这篇没存进历史：${String(e)}`);
           }
@@ -417,6 +428,16 @@ export default function GenerateScreen({ session }: { session: Session }) {
               />
             </View>
             {saveNote ? <Text style={s.saveNote}>{saveNote}</Text> : null}
+            {savedId > 0 && onOpenSaved ? (
+              <Pressable
+                style={({ pressed }) => [s.openSaved, pressed && s.openSavedPressed]}
+                onPress={() => onOpenSaved(savedId)}
+                accessibilityRole="button"
+                accessibilityLabel="跳到历史里读这篇，可翻译和导出"
+              >
+                <Text style={s.openSavedText}>打开这篇 · 翻译 · 导出</Text>
+              </Pressable>
+            ) : null}
           </>
         ) : null}
       </ScrollView>
@@ -520,4 +541,17 @@ const s = StyleSheet.create({
   // 正文本体在 ArticleView 里（和历史详情页共用），这里只管位置
   doneBox: { marginTop: 16 },
   saveNote: { marginTop: 8, fontSize: 11, color: "#B3261E" },
+
+  // 次要按钮：主色已经被「写一篇」占了，这里是引导不是主操作
+  openSaved: {
+    marginTop: 12,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.primary,
+    backgroundColor: C.card,
+    alignItems: "center",
+  },
+  openSavedPressed: { opacity: 0.6 },
+  openSavedText: { fontSize: 14, fontWeight: "600", color: C.primary },
 });
