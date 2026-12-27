@@ -65,36 +65,74 @@ npx expo start --port 8081
 要从仓库里的 `data/lexicon/*.json` 生成一次（5.1 MB、58,185 词）：
 
 ```powershell
-.venv\Scripts\python.exe tools\build_lexicon_sqlite.py
+python tools\build_lexicon_sqlite.py      # 0.8 秒。只用标准库，有 Python 3.8+ 就能跑，不用建 venv
 ```
 
-然后三条命令：
+然后四条命令：
 
 ```powershell
 cd app
-npx expo prebuild -p android --no-install      # 生成 app/android（7.8 秒）
-# ⚠️ 这里有两处手改会随 prebuild 生成、随 prebuild --clean 丢掉，见下
+npx expo prebuild -p android --no-install      # 生成 app/android（6.7 秒）
+node scripts/patch-android.mjs                 # 补上两处手改（幂等）
 cd android
 gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
 产物 `android/app/build/outputs/apk/release/app-release.apk`，24.58 MB，装到手机即可。
 
-**生成的 `android/` 里有两处手改**（它本身 gitignore，所以不在仓库里）：
+**为什么要有那个 patch 脚本**：`android/` 整个目录 gitignore（是生成物），
+`prebuild` 一跑就是全新的，两处必要改动会跟着没：
 
 1. 顶层 `build.gradle` 的两个 `repositories` 块，把阿里云三镜像
    （`repository/google`、`repository/public`、`repository/gradle-plugin`）插到
-   `google()` / `mavenCentral()` **之前**——不加会在 prefab 依赖下载上挂死好几分钟；
-2. `app/build.gradle` 的 `signingConfigs.release`（从 `findProperty('VR_STORE_*')` 读四项）
-   与 `buildTypes.release.signingConfig` 的条件表达式。
+   `google()` / `mavenCentral()` **之前**——不加会在 prefab 依赖下载上挂死十几分钟，
+   表现是「TCP 连上但几乎不传数据」，不是报错，就是不动；
+2. `app/build.gradle` 加 `signingConfigs.release`（从 `findProperty('VR_STORE_*')` 读四项），
+   并把 `buildTypes.release` 改成「有 `VR_STORE_FILE` 就用正式 key，没有才退回 debug key」
+   —— 用 debug key 签出来的包，以后换正式 key 无法覆盖安装。
+3. `gradle/wrapper/gradle-wrapper.properties` 的 `distributionUrl` 换腾讯镜像。
+   走官方 `services.gradle.org` 会卡住，或直接报
+   `PKIX path building failed: unable to find valid certification path`。
+   **这条特别坑**：wrapper 的缓存目录名是按 URL 算的，换了 URL 就得重下一次，
+   所以本地明明已经有同版本 gradle 也照样会去下、照样失败。
 
-签名四项写在 `D:\Android\gradle-home\gradle.properties`，keystore 在
-`D:\Android\keys\vocab-reader.jks`。**两个都不入库**：`.jks` 丢了，以后所有更新都装不上去。
+跑完想确认一眼：
+
+```powershell
+Select-String android\build.gradle -Pattern 'maven.aliyun'                    # 应 6 行（两个块各 3 条）
+Select-String android\app\build.gradle -Pattern 'VR_STORE_FILE'               # 应 2 处
+Select-String android\gradle\wrapper\gradle-wrapper.properties -Pattern 'tencent'  # 应 1 行
+```
+
+**keystore 要自己生成一个**（`.jks` 在 `.gitignore` 里，仓库不会给你）：
+
+```powershell
+& 'D:\Dev\jdk17\bin\keytool.exe' -genkeypair -v `
+  -keystore 'D:\Android\keys\vocab-reader.jks' -storetype PKCS12 `
+  -alias vocab-reader -keyalg RSA -keysize 2048 -validity 10950 `
+  -dname "CN=VocabReader, OU=Personal, O=LLT, L=Qingdao, ST=Shandong, C=CN" `
+  -storepass 换成你的库口令 -keypass 换成你的key口令
+```
+
+签名四项写在**全局** `D:\Android\gradle-home\gradle.properties`（不是项目里的那份，
+项目里的会被 prebuild 覆盖），长这样：
+
+```properties
+VR_STORE_FILE=D:/Android/keys/vocab-reader.jks
+VR_STORE_PASSWORD=你的库口令
+VR_KEY_ALIAS=vocab-reader
+VR_KEY_PASSWORD=你的key口令
+```
+
+> 🔑 **这个 `.jks` 丢了，以后所有版本都装不上去**。安卓认「包名 + 签名」是不是同一个 App，
+> 换签名只能先卸载再装，手机里的背词记录和文章一起没。备份到别处，别只留一台机器。
+> 改成相对路径也能跑，但换台电脑就找不到——建议写绝对路径 + 单独备份 keystore。
 
 > **两个必踩的硬坑**（缺一不可，单开都实测无效）：
 > ① 注册表 `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`；
 > ② 用 CMake 3.31.6（它的 Ninja 是 1.12.1；SDK 自带 3.22.1 的 Ninja 1.10.2 **不认长路径**），
-> 并在 `gradle.properties` 写 `android.cmakeVersion=3.31.6`。
+> 并在**全局** `D:\Android\gradle-home\gradle.properties` 写一行 `android.cmakeVersion=3.31.6`
+> （写项目里那份没用，prebuild 会覆盖）。
 > 不做的报错是 `Filename longer than 260 characters`——RN 新架构的 codegen JNI 路径有 378 字符，
 > 把项目挪到 `D:\vr` 都还差 44 字符。
 
@@ -140,18 +178,25 @@ expo 本体约 9 分钟，装完再 `npx expo install --fix` 对齐其余包（�
 App.tsx              浏览器入口：直接渲染 Shell
 App.native.tsx       真机入口：两个 SQLiteProvider（记录库在外、词库在内）
 index.ts             Metro 入口
-src/Shell.tsx        底部三个 tab；不引导航库，一个 useState
-src/StudyScreen.tsx  背单词屏：卡片、四个档位、进度、结束页
-src/GenerateScreen.tsx  M2 占位
-src/MeScreen.tsx        填服务商 key、保存并测试、清除
-src/keys.ts             服务商预设、SecureStore 存取、掩码、pingProvider
-src/Placeholder.tsx     占位版式（现在只剩「生成」用）
-src/session.native.ts   真机：到期优先取词、批次续传、落 study.db
-src/session.web.ts      浏览器：内存版，接口一致
-src/fsrs.ts             FSRS（照 py-fsrs 逐行移植，见下）
-src/studyDb.ts          study.db 建表与 context
-src/types.ts            Word / RESULTS / RESULT_LABELS
-src/theme.ts            颜色（主色与网页版 #FF4B4B 一致）
+src/Shell.tsx        底部三个 tab + 全局顶部安全区；不引导航库，一个 useState
+src/StudyScreen.tsx    背单词：卡片、四档自评、进度、结束页
+src/GenerateScreen.tsx 生成短文：选来源 → 预览剔词 → 流式正文 → 写完给「打开这篇」
+src/HistoryScreen.tsx  历史：按日期分组、详情页、翻译、导出三种
+src/MeScreen.tsx       填服务商 key、保存并测试、清除
+src/ArticleView.tsx    正文渲染（生成页和历史详情共用）：高亮、点词浮层、逐段译文
+src/session.native.ts  真机：到期优先取词、批次续传、落 study.db
+src/session.web.ts     浏览器：内存版，接口一致
+src/articles.native.ts / .web.ts   文章表读写（web 侧是内存实现）
+src/generate.ts        短文生成：拼 prompt + 解析流式响应 + 覆盖统计
+src/translate.ts       整篇翻译：按段号流式返回、逐段对齐
+src/chat.ts            streamChat 的 fetch/超时/取消，两个功能共用
+src/highlight.ts       正文里把目标词标出来（含词形变化匹配）
+src/fsrs.ts            FSRS（照 py-fsrs 逐行移植，见下）
+src/studyDb.ts         study.db 建表与 context
+src/keys.ts            服务商预设、SecureStore 存取、掩码、pingProvider
+src/exportText.ts      拼三种导出内容；exportFile.native/.web 负责写文件与分享
+src/types.ts           Word / RESULTS / RESULT_LABELS
+src/theme.ts           颜色（主色与网页版 #FF4B4B 一致）
 assets/lexicon.db       词库（gitignored，由脚本生成）
 assets/lexicon-preview.json  400 词样本（进版本库，给 web 用）
 scripts/                对账工具与 fixture
@@ -160,10 +205,10 @@ scripts/                对账工具与 fixture
 ### 两个数据库，一读一写
 
 - `lexicon.db`：**只读**，随包发布，58,185 词。换词库 / 重新生成时整份替换，
-  所以它绝不能放用户记录。生成方式（在仓库根）：
+  所以它绝不能放用户记录。生成方式（在仓库根，只用标准库）：
 
-  ```bash
-  .venv\Scripts\python.exe tools\build_lexicon_sqlite.py
+  ```powershell
+  python tools\build_lexicon_sqlite.py
   ```
 
 - `study.db`：**可写**，只在这台手机上。三张表：`batch`（`done = 0` 表示没背完）、
@@ -241,7 +286,7 @@ node D:\Temp\check_fsrs.cjs events_big.json
 生成过的短文自动存进手机并按日期翻回去读（可凭一个词找回，半截断流的也留着并标「未写完」）、
 把读的那篇整篇翻成中文并逐段对照着读、把短文和词表导出去（`.txt` / `.csv`，走系统分享面板）。
 
-**还不能**：iOS、装成独立 APK。
+**还不能**：iOS。安卓壳已经有了（下面的 §3），走的是本地 gradle，不用 EAS。
 
 ### 取词这一块的两个关键选择
 
