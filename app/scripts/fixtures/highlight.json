@@ -1,0 +1,19 @@
+{
+  "note": "高亮口径对账用的样本。刻意覆盖规则法的每个分支：-ied / -ed / -ing / -s / -ly / 连字符拆分 / 不规则变化（went→go、was/being→be）。两边都不带词库跑，只比规则法。",
+  "words": [
+    "isolate",
+    "calculate",
+    "study",
+    "run",
+    "make",
+    "method",
+    "example",
+    "go",
+    "be",
+    "have",
+    "careful",
+    "well-known",
+    "coherent"
+  ],
+  "text": "Last winter a small research group studied how a coastal town was isolated by a flood. They went to the harbour and measured the water level every hour, making notes in the rain. The team calculated that the sea had risen faster than the methods in older reports suggested.\n\nTheir example was simple: run the numbers again, carefully, and check each one. The findings were well known to local fishers, who had already moved their boats. A coherent plan followed, and the town was better prepared the next year.\n\nBeing ready matters more than being fast."
+}

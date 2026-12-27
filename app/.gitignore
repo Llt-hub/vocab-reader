@@ -1,0 +1,48 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# 生成物与本地日志（V0.8.1）
+# lexicon.db 由 tools/build_lexicon_sqlite.py 从 data/lexicon/*.json 生成，5.3 MB，
+# 不随仓库发（和 lexicon.json 是同一份数据的两种形状）；clone 后跑一次脚本即可。
+assets/lexicon.db
+web.log
+dev.log

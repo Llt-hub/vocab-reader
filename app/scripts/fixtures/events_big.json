@@ -1,0 +1,437 @@
+[
+  {
+    "word": "capable",
+    "result": "hard",
+    "at": "2026-10-01T10:36:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "known",
+    "at": "2026-10-01T14:42:00+08:00"
+  },
+  {
+    "word": "hostile",
+    "result": "known",
+    "at": "2026-10-01T15:34:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "known",
+    "at": "2026-10-01T17:43:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "hard",
+    "at": "2026-10-02T01:22:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "unknown",
+    "at": "2026-10-02T09:32:00+08:00"
+  },
+  {
+    "word": "fragile",
+    "result": "hard",
+    "at": "2026-10-02T09:59:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "hard",
+    "at": "2026-10-02T20:33:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "known",
+    "at": "2026-10-03T07:12:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "easy",
+    "at": "2026-10-03T12:03:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "easy",
+    "at": "2026-10-03T15:57:00+08:00"
+  },
+  {
+    "word": "harvest",
+    "result": "known",
+    "at": "2026-10-03T16:52:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "known",
+    "at": "2026-10-04T04:25:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "hard",
+    "at": "2026-10-04T06:38:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "hard",
+    "at": "2026-10-04T11:34:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "known",
+    "at": "2026-10-05T12:38:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "hard",
+    "at": "2026-10-05T15:44:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "unknown",
+    "at": "2026-10-06T12:12:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "hard",
+    "at": "2026-10-06T13:10:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "hard",
+    "at": "2026-10-06T20:11:00+08:00"
+  },
+  {
+    "word": "harvest",
+    "result": "unknown",
+    "at": "2026-10-06T23:20:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "unknown",
+    "at": "2026-10-07T12:30:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "easy",
+    "at": "2026-10-07T15:36:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "unknown",
+    "at": "2026-10-08T05:41:00+08:00"
+  },
+  {
+    "word": "harvest",
+    "result": "easy",
+    "at": "2026-10-08T05:42:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "easy",
+    "at": "2026-10-08T10:15:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "hard",
+    "at": "2026-10-08T21:35:00+08:00"
+  },
+  {
+    "word": "fragile",
+    "result": "unknown",
+    "at": "2026-10-08T23:57:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "known",
+    "at": "2026-10-09T17:50:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "known",
+    "at": "2026-10-12T00:33:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "hard",
+    "at": "2026-10-13T08:42:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "known",
+    "at": "2026-10-13T15:47:00+08:00"
+  },
+  {
+    "word": "hostile",
+    "result": "known",
+    "at": "2026-10-13T23:16:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "hard",
+    "at": "2026-10-15T08:29:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "hard",
+    "at": "2026-10-16T02:55:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "hard",
+    "at": "2026-10-16T04:09:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "known",
+    "at": "2026-10-17T01:39:00+08:00"
+  },
+  {
+    "word": "fragile",
+    "result": "known",
+    "at": "2026-10-18T15:21:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "hard",
+    "at": "2026-10-19T17:11:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "hard",
+    "at": "2026-10-20T02:10:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "easy",
+    "at": "2026-10-20T12:41:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "unknown",
+    "at": "2026-10-21T11:00:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "known",
+    "at": "2026-10-23T09:07:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "hard",
+    "at": "2026-10-23T20:05:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "unknown",
+    "at": "2026-10-23T20:54:00+08:00"
+  },
+  {
+    "word": "fragile",
+    "result": "easy",
+    "at": "2026-10-23T21:31:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "hard",
+    "at": "2026-10-23T22:11:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "easy",
+    "at": "2026-10-24T18:14:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "unknown",
+    "at": "2026-10-24T19:47:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "hard",
+    "at": "2026-10-27T11:49:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "unknown",
+    "at": "2026-10-27T15:09:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "hard",
+    "at": "2026-10-30T00:47:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "unknown",
+    "at": "2026-10-30T06:36:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "easy",
+    "at": "2026-10-30T08:30:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "hard",
+    "at": "2026-10-31T13:44:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "unknown",
+    "at": "2026-10-31T17:39:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "unknown",
+    "at": "2026-11-01T12:18:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "unknown",
+    "at": "2026-11-01T17:25:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "known",
+    "at": "2026-11-03T20:10:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "known",
+    "at": "2026-11-04T02:12:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "easy",
+    "at": "2026-11-04T11:39:00+08:00"
+  },
+  {
+    "word": "capable",
+    "result": "known",
+    "at": "2026-11-04T13:09:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "easy",
+    "at": "2026-11-04T15:55:00+08:00"
+  },
+  {
+    "word": "fragile",
+    "result": "easy",
+    "at": "2026-11-04T19:28:00+08:00"
+  },
+  {
+    "word": "structure",
+    "result": "known",
+    "at": "2026-11-04T22:57:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "hard",
+    "at": "2026-11-05T03:17:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "known",
+    "at": "2026-11-06T12:01:00+08:00"
+  },
+  {
+    "word": "fragile",
+    "result": "hard",
+    "at": "2026-11-07T15:30:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "easy",
+    "at": "2026-11-08T03:13:00+08:00"
+  },
+  {
+    "word": "genuine",
+    "result": "hard",
+    "at": "2026-11-09T00:31:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "easy",
+    "at": "2026-11-09T01:15:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "known",
+    "at": "2026-11-09T02:27:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "hard",
+    "at": "2026-11-11T19:00:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "easy",
+    "at": "2026-11-12T05:41:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "known",
+    "at": "2026-11-12T14:46:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "known",
+    "at": "2026-11-13T03:27:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "known",
+    "at": "2026-11-13T18:55:00+08:00"
+  },
+  {
+    "word": "abandon",
+    "result": "hard",
+    "at": "2026-11-15T04:33:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "known",
+    "at": "2026-11-16T19:16:00+08:00"
+  },
+  {
+    "word": "declare",
+    "result": "unknown",
+    "at": "2026-11-17T03:01:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "easy",
+    "at": "2026-11-17T11:25:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "unknown",
+    "at": "2026-11-18T07:01:00+08:00"
+  },
+  {
+    "word": "ancient",
+    "result": "known",
+    "at": "2026-11-21T04:30:00+08:00"
+  },
+  {
+    "word": "reluctant",
+    "result": "unknown",
+    "at": "2026-11-21T08:55:00+08:00"
+  },
+  {
+    "word": "benefit",
+    "result": "hard",
+    "at": "2026-11-24T06:12:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "unknown",
+    "at": "2026-11-26T02:28:00+08:00"
+  },
+  {
+    "word": "efficient",
+    "result": "hard",
+    "at": "2026-12-01T17:59:00+08:00"
+  }
+]
