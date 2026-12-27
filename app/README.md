@@ -50,6 +50,9 @@ npx expo start --port 8081
 这条是**交付**用的，前两条是**开发**用的。区别一句话：Expo Go 每次启动要从电脑现拉 JS，
 必须和电脑同 WiFi；APK 把原生运行时 + JS bundle + 词库焊成一个文件，**断网、不连电脑都能跑**。
 
+> 不想自己编就直接下现成的：[Releases](https://github.com/Llt-hub/vocab-reader/releases/latest)。
+> 下面这套环境是「自己出包」或「改完要发新版本」时才需要。
+
 前置（一次性，全部装 D 盘；细节与踩坑见 `docs/06` §2.87）：
 
 | 项 | 版本 / 位置 |

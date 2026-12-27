@@ -4,14 +4,17 @@
 
 ### 先试再说
 
-- 直接打开（推荐）：[adranlee-vocab-reader.ms.show](https://adranlee-vocab-reader.ms.show) —— 打开就是应用本体
+- **安卓手机装 App（推荐）**：[下载 APK（v0.9.0）](https://github.com/Llt-hub/vocab-reader/releases/latest) ——
+  24.58 MB，装完桌面上就有「背词短文」，**不装 Expo Go、不连电脑、断网也能背**（词库在包里）。
+  手机点开下载、允许「安装未知来源应用」即可。
+- 不装东西直接看：[adranlee-vocab-reader.ms.show](https://adranlee-vocab-reader.ms.show) —— 打开就是应用本体（网页版）
 - 想在魔搭上收藏、看项目：[魔搭创空间页](https://www.modelscope.cn/studios/AdranLee/vocab-reader) —— 外面多一层壳，里面是同一个应用
 
 打开就有东西看：页面上预先放着一篇**已经生成好的示例短文**（目标词加粗、底部给覆盖率），不用先注册、先贴词、先等模型。看完觉得对味，再把你自己正在背的词粘进去，点生成，得到属于你的那篇。
 
-不用装 Python、不用填 key（站点用的是项目侧那把；每位访客每天 66 篇）。应用闲置会休眠，第一次打开可能要等半分钟，页面会提示你点一下唤醒。
+不用装 Python、不用填 key（**网页版**用的是项目侧那把；每位访客每天 66 篇）。应用闲置会休眠，第一次打开可能要等半分钟，页面会提示你点一下唤醒。手机 App 反过来——key 存你自己手机里，不经过项目侧。
 
-> 为什么只给一个入口：早先还有一个 `streamlit.app` 的部署（2026-12-17 上线、每位访客每天 5 篇），**2026-12-20 已删除**——免费实例一闲置就睡，打开先看到「Zzzz」和「Yes, get this app back up!」，而且域名在 Google Cloud 上，国内手机流量基本连不上（实测解析到 `35.201.127.49`、响应头 `Via: 1.1 google`）。现在对外只发 `ms.show` 那一个，创空间页留着自己收藏用。要自己复刻一份，见 `DEPLOY-STREAMLIT-CLOUD.md`。
+> **网页版**为什么只给一个入口：早先还有一个 `streamlit.app` 的部署（2026-12-17 上线、每位访客每天 5 篇），**2026-12-20 已删除**——免费实例一闲置就睡，打开先看到「Zzzz」和「Yes, get this app back up!」，而且域名在 Google Cloud 上，国内手机流量基本连不上（实测解析到 `35.201.127.49`、响应头 `Via: 1.1 google`）。现在网页只对外发 `ms.show` 那一个，创空间页留着自己收藏用。要自己复刻一份，见 `DEPLOY-STREAMLIT-CLOUD.md`。手机端是另一条线（原生 App），不服这个限制。
 
 ## 这是什么
 
@@ -201,13 +204,16 @@ streamlit run app.py
   **不装 Expo Go、不连电脑、断网也能背单词**——原生运行时和 5.1 MB 词库都焊在包里。
   自己构建的步骤在 [`app/README.md`](app/README.md)。
 
-**怎么在自己手机上看**（两种，任选）：
+**怎么在自己手机上看**（三条路，按需要挑）：
 
-1. **装 APK**（推荐，能给别人用）：电脑上 `cd app && npx expo prebuild -p android`，
+1. **下现成的 APK**（最快，不想碰命令行就走这条）：
+   [Releases](https://github.com/Llt-hub/vocab-reader/releases/latest) → 点
+   `vocab-reader-0.9.0-arm64.apk` → 手机上下载、允许「安装未知来源应用」。
+2. **自己编一个**：电脑上 `cd app && npx expo prebuild -p android`，
    再 `cd android && ./gradlew assembleRelease`。产物在
-   `app/android/app/build/outputs/apk/release/app-release.apk`，传到手机点开安装
-   （要允许「安装未知来源应用」）。完整环境与两个必踩的坑见 `app/README.md`。
-2. **用 Expo Go 开发**（改代码时用，秒刷新）：要装 Node，手机装 Expo Go，SDK 59：
+   `app/android/app/build/outputs/apk/release/app-release.apk`。完整环境（JDK / SDK / CMake）
+   与两个必踩的坑见 [`app/README.md`](app/README.md)。
+3. **用 Expo Go 开发**（改代码时用，存盘秒刷新，不用每次重编 34 秒）：要装 Node，手机装 Expo Go，SDK 59：
 
 ```bash
 cd app
