@@ -3,10 +3,12 @@
 网页版是 `app.py` 那套 Streamlit；这里是**手机上的原生壳**——目标不是「手机能打开网页」，
 而是装成一个 App：没有地址栏，断网也能背（词库在本地），杀掉进程重开还接着上一张卡。
 
-> 现状：**App-M1 / M2 / M3 全部完成**（M1 2026-12-24、M2 2026-12-25、M3 2026-12-26，V0.8.9）。
+> 现状：**App-M1 / M2 / M3 全部完成**（M1 2026-12-24、M2 2026-12-25、M3 2026-12-26，V0.8.9）；
+> **App-M4 也完成了**（2026-12-27，V0.9.0）：已经能打成一个 24.58 MB 的 APK 装进手机，
+> 不装 Expo Go、不连电脑、断网就能跑。
 > 能背单词、按 FSRS 排复习、进度存在手机本地；「我的」页能填服务商 key、加密存本机、当场验通；
 > 能选词生成英语短文；写过的东西进「历史」能翻回去读，能整篇翻成中文逐段对照，能导出 `.txt` / `.csv`。
-> 只做 Android，iOS 与 EAS 云构建都没开始（现在靠 Expo Go 跑，还没装成独立 APK）。
+> 只做 Android，iOS 与 EAS 云构建都没开始。
 
 ---
 
@@ -43,10 +45,61 @@ npx expo start --port 8081
 手机能上网但 ping 不到电脑，表现是 `Failed to download remote update`。最省事的绕过是
 **手机开热点、电脑连热点**，然后把手机上看不到的 IP 换成电脑连热点后拿到的那个。
 
-### 3. EAS / 装成独立 APK（还没做）
+### 3. 本地 gradle 打成 APK（V0.9.0 起，能给别人的那条路）
 
-M3 之后的事。要脱离 Expo Go 得走 EAS Build（云）或本地 `gradlew`（要 JDK + Android SDK），
-两条都还没试过，别按老教程操作。
+这条是**交付**用的，前两条是**开发**用的。区别一句话：Expo Go 每次启动要从电脑现拉 JS，
+必须和电脑同 WiFi；APK 把原生运行时 + JS bundle + 词库焊成一个文件，**断网、不连电脑都能跑**。
+
+前置（一次性，全部装 D 盘；细节与踩坑见 `docs/06` §2.87）：
+
+| 项 | 版本 / 位置 |
+|---|---|
+| JDK | 17（`D:\Dev\jdk17`），`JAVA_HOME` 指过去 |
+| Android SDK | platform 36 + build-tools 36.0.0 + NDK 28.2 + **CMake 3.31.6**（`D:\Android\Sdk`） |
+| Gradle 用户目录 | `D:\Android\gradle-home`，`GRADLE_USER_HOME` 指过去 |
+
+三条命令：
+
+```powershell
+cd app
+npx expo prebuild -p android --no-install      # 生成 app/android（7.8 秒）
+# ⚠️ 这里有两处手改会随 prebuild 生成、随 prebuild --clean 丢掉，见下
+cd android
+gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+产物 `android/app/build/outputs/apk/release/app-release.apk`，24.58 MB，装到手机即可。
+
+**生成的 `android/` 里有两处手改**（它本身 gitignore，所以不在仓库里）：
+
+1. 顶层 `build.gradle` 的两个 `repositories` 块，把阿里云三镜像
+   （`repository/google`、`repository/public`、`repository/gradle-plugin`）插到
+   `google()` / `mavenCentral()` **之前**——不加会在 prefab 依赖下载上挂死好几分钟；
+2. `app/build.gradle` 的 `signingConfigs.release`（从 `findProperty('VR_STORE_*')` 读四项）
+   与 `buildTypes.release.signingConfig` 的条件表达式。
+
+签名四项写在 `D:\Android\gradle-home\gradle.properties`，keystore 在
+`D:\Android\keys\vocab-reader.jks`。**两个都不入库**：`.jks` 丢了，以后所有更新都装不上去。
+
+> **两个必踩的硬坑**（缺一不可，单开都实测无效）：
+> ① 注册表 `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`；
+> ② 用 CMake 3.31.6（它的 Ninja 是 1.12.1；SDK 自带 3.22.1 的 Ninja 1.10.2 **不认长路径**），
+> 并在 `gradle.properties` 写 `android.cmakeVersion=3.31.6`。
+> 不做的报错是 `Filename longer than 260 characters`——RN 新架构的 codegen JNI 路径有 378 字符，
+> 把项目挪到 `D:\vr` 都还差 44 字符。
+
+**装到手机**：数据线要**能传数据**（判据：下拉通知栏点「正在通过 USB 充电」能弹出
+「传输文件」选项），手机上开 USB 调试。然后：
+
+```powershell
+& 'D:\Android\Sdk\platform-tools\adb.exe' install -r 'D:\Android\builds\vocab-reader-0.9.0-arm64.apk'
+```
+
+`adb devices` 显示 `unauthorized` 但手机没弹窗时，`adb kill-server` + `start-server` 重启一次
+就会弹出来。开发者选项里那个「**等待调试程序**」别开，开了 App 一启动就卡住等调试器。
+
+⚠️ 装了 APK 之后，**它跟 Expo Go 是两个沙盒**：`study.db` 是空的、key 要重填，
+Expo Go 里的记录和文章过不来。
 
 ---
 
@@ -255,7 +308,7 @@ absolute 的定位基准变成滚动内容，浮层盖不满屏还会跟着列�
 
 ---
 
-## 已知坑（`docs/06` §2.79–§2.86 有完整记录）
+## 已知坑（`docs/06` §2.79–§2.87 有完整记录）
 
 - **`useStudyDb()` 会抛错，web 入口没挂 Provider**：任何要同跑浏览器预览的页面必须用
   `useStudyDbOptional()` 并判空。这条 `tsc` 和两端 bundle 全绿都发现不了——bundle 200 只证明
