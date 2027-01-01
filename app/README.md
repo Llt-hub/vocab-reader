@@ -179,7 +179,7 @@ App.tsx              浏览器入口：直接渲染 Shell
 App.native.tsx       真机入口：两个 SQLiteProvider（记录库在外、词库在内）
 index.ts             Metro 入口
 src/Shell.tsx        底部三个 tab + 全局顶部安全区；不引导航库，一个 useState
-src/StudyScreen.tsx    背单词：卡片、四档自评、进度、结束页
+src/StudyScreen.tsx    背单词：卡片、四档自评、进度、结束页、退回上一题
 src/GenerateScreen.tsx 生成短文：选来源 → 预览剔词 → 流式正文 → 写完给「打开这篇」
 src/HistoryScreen.tsx  历史：按日期分组、详情页、翻译、导出三种
 src/MeScreen.tsx       填服务商 key、保存并测试、清除
@@ -214,6 +214,10 @@ scripts/                对账工具与 fixture
 - `study.db`：**可写**，只在这台手机上。三张表：`batch`（`done = 0` 表示没背完）、
   `batch_word`（每词 + 抽词时的释义快照 + 作答）、`event`（每次作答一条，**唯一真相**）。
   FSRS 的卡片状态不存，每次启动从 `event` 重放——和网页版 `schedule.py` 的存储边界一致。
+- **退回上一题 = 从 `event` 里删掉那一条**，不是只翻页。状态既然全靠重放，删一条就等于
+  这个词没答过，改判才改得动下次复习的日子。写答案时也是先删同批同词的旧条目再插新的
+  （一个事务），所以一个词在一批里永远只留最后一次判断。在结束屏退回还要把 `batch.done`
+  改回 0，否则重开会当成这批已完结、直接开新批次。
 
 ---
 
