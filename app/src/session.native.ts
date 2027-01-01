@@ -66,6 +66,15 @@ export type Session = {
   /** 这台手机上累计记下的作答条数，用来证明真的落盘了。 */
   recorded: number;
   answer: (r: Result) => void;
+  /**
+   * 退回上一题：把那一题的作答**撤掉**，回到未答状态重新判一次。
+   *
+   * 为什么是撤销而不是「只看不改」：`event` 是唯一真相，卡片状态全由它重放。
+   * 留一条错的流水，FSRS 就会把这个词推到很远的将来，改判等于没改。
+   */
+  back: () => void;
+  /** 这一批已经答过至少一个词，可以退回。 */
+  canBack: boolean;
   nextBatch: () => void;
 };
 
@@ -281,23 +290,74 @@ export function useSession(count = BATCH): Session {
       });
       setRecorded((n) => n + 1);
 
+      // 三步写在一个事务里：退回重答时这一题可能已经有一条 event，
+      // 先删掉旧的再插新的，保证「一个词在一批里只留最后一次判断」。
+      // 这也让 answer 本身自带覆盖语义，不必依赖 back 删干净。
       study
-        .runAsync(
-          "UPDATE batch_word SET result = ?, answered_at = ? WHERE batch_id = ? AND idx = ?",
-          [r, at, id, i]
-        )
-        .then(() =>
-          study.runAsync(
+        .withTransactionAsync(async () => {
+          await study.runAsync("DELETE FROM event WHERE batch_id = ? AND word = ?", [
+            id,
+            w.word,
+          ]);
+          await study.runAsync(
+            "UPDATE batch_word SET result = ?, answered_at = ? WHERE batch_id = ? AND idx = ?",
+            [r, at, id, i]
+          );
+          await study.runAsync(
             "INSERT INTO event (batch_id, word, result, at) VALUES (?, ?, ?, ?)",
             [id, w.word, r, at]
-          )
-        )
-        .then(() => (isLast ? study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [id]) : null))
+          );
+          if (isLast) {
+            await study.runAsync("UPDATE batch SET done = 1 WHERE id = ?", [id]);
+          }
+        })
         .then(() => refreshDerived().then(() => null))
         .catch((e: unknown) => setError(String(e)));
     },
     [words, study, refreshDerived]
   );
+
+  const back = useCallback(() => {
+    const id = batchId.current;
+    const i = indexRef.current;
+    if (id === null || i <= 0) return;
+
+    const target = i - 1;
+    const w = words[target];
+    if (!w) return;
+
+    putIndex(target);
+    setMarks((m) => {
+      const next = [...m];
+      next[target] = null;
+      return next;
+    });
+
+    void (async () => {
+      try {
+        await study.withTransactionAsync(async () => {
+          await study.runAsync("DELETE FROM event WHERE batch_id = ? AND word = ?", [
+            id,
+            w.word,
+          ]);
+          await study.runAsync(
+            "UPDATE batch_word SET result = NULL, answered_at = NULL WHERE batch_id = ? AND idx = ?",
+            [id, target]
+          );
+          // 在「这批背完了」那一屏点退回时，这批已经封口（done = 1）。
+          // 不重新打开的话，杀掉进程重开会跳过它、接着开新批次，退回来的这题就丢了。
+          await study.runAsync("UPDATE batch SET done = 0 WHERE id = ?", [id]);
+        });
+        const cnt = await study.getFirstAsync<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM event"
+        );
+        setRecorded(cnt?.n ?? 0);
+        await refreshDerived();
+      } catch (e: unknown) {
+        setError(String(e));
+      }
+    })();
+  }, [words, study, refreshDerived]);
 
   const nextBatch = useCallback(() => {
     void (async () => {
@@ -328,6 +388,8 @@ export function useSession(count = BATCH): Session {
     lookup,
     recorded,
     answer,
+    back,
+    canBack: index > 0,
     nextBatch,
   };
 }
