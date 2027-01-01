@@ -31,6 +31,9 @@ export type Session = {
   lookup: (names: string[]) => Promise<Word[]>;
   recorded: number;
   answer: (r: Result) => void;
+  /** 退回上一题并撤掉那一题的判断（浏览器只动内存）。 */
+  back: () => void;
+  canBack: boolean;
   nextBatch: () => void;
 };
 
@@ -84,6 +87,20 @@ export function useSession(count = BATCH): Session {
     [words]
   );
 
+  const back = useCallback(() => {
+    const i = indexRef.current;
+    if (i <= 0) return;
+    const target = i - 1;
+    indexRef.current = target;
+    setIndex(target);
+    setMarks((m) => {
+      const next = [...m];
+      next[target] = null;
+      return next;
+    });
+    setRecorded((n) => Math.max(0, n - 1));
+  }, []);
+
   const nextBatch = useCallback(() => {
     draw();
   }, [draw]);
@@ -116,6 +133,8 @@ export function useSession(count = BATCH): Session {
     lookup,
     recorded,
     answer,
+    back,
+    canBack: index > 0,
     nextBatch,
   };
 }

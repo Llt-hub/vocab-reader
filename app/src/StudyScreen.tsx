@@ -30,7 +30,7 @@ const TONE: Record<Result, { bg: string; text: string; line: string }> = {
 };
 
 export default function StudyScreen({ session }: { session: Session }) {
-  const { loading, error, words, marks, index, resumed, kind, dueCount, recorded, answer, nextBatch } =
+  const { loading, error, words, marks, index, resumed, kind, dueCount, recorded, answer, back, canBack, nextBatch } =
     session;
   const [revealed, setRevealed] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
@@ -90,6 +90,18 @@ export default function StudyScreen({ session }: { session: Session }) {
         >
           <Text style={s.primaryText}>再来一批</Text>
         </Pressable>
+        {canBack ? (
+          <Pressable
+            style={({ pressed }) => [s.ghost, pressed && s.ghostPressed]}
+            onPress={() => {
+              setRevealed(false);
+              back();
+            }}
+            hitSlop={8}
+          >
+            <Text style={s.ghostText}>‹ 退回上一个，改一下</Text>
+          </Pressable>
+        ) : null}
         {error ? <Text style={s.errLine}>有一条记录没写进去：{error}</Text> : null}
       </View>
     );
@@ -111,9 +123,23 @@ export default function StudyScreen({ session }: { session: Session }) {
             </View>
           ) : null}
         </View>
-        <Text style={s.counter}>
-          {index + 1} / {total}
-        </Text>
+        <View style={s.headRight}>
+          {canBack ? (
+            <Pressable
+              style={({ pressed }) => [s.backBtn, pressed && s.backPressed]}
+              onPress={() => {
+                setRevealed(false);
+                back();
+              }}
+              hitSlop={8}
+            >
+              <Text style={s.backText}>‹ 退回</Text>
+            </Pressable>
+          ) : null}
+          <Text style={s.counter}>
+            {index + 1} / {total}
+          </Text>
+        </View>
       </View>
       <View style={s.track}>
         <View style={[s.trackFill, { width: `${pct}%` }]} />
@@ -187,12 +213,21 @@ const s = StyleSheet.create({
 
   head: {
     flexDirection: "row",
-    alignItems: "baseline",
+    alignItems: "center",
     justifyContent: "space-between",
   },
   headLeft: { flexDirection: "row", alignItems: "center", gap: 8 },
+  headRight: { flexDirection: "row", alignItems: "center", gap: 10 },
   brand: { fontSize: 15, fontWeight: "600", color: C.muted, letterSpacing: 0.4 },
   counter: { fontSize: 15, fontWeight: "600", color: C.ink },
+  backBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: "#F1F2F4",
+  },
+  backPressed: { opacity: 0.6 },
+  backText: { fontSize: 13, fontWeight: "600", color: C.muted },
   tag: {
     backgroundColor: "#FFF1F1",
     borderRadius: 6,
@@ -313,4 +348,7 @@ const s = StyleSheet.create({
   },
   primaryPressed: { opacity: 0.85 },
   primaryText: { color: "#fff", fontSize: 17, fontWeight: "600" },
+  ghost: { marginTop: 14, paddingHorizontal: 18, paddingVertical: 10 },
+  ghostPressed: { opacity: 0.6 },
+  ghostText: { fontSize: 14, color: C.muted },
 });
